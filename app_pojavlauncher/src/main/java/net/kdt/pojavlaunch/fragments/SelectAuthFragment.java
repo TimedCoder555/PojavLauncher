@@ -1,4 +1,3 @@
-
 package net.kdt.pojavlaunch.fragments;
 
 import android.os.Bundle;
