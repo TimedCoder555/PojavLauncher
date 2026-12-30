@@ -1,4 +1,5 @@
-package net.kdt.pojavlaunch.fragments;
+package
+net.kdt.pojavlaunch.fragments;
 
 import android.os.Bundle;
 import android.view.View;
