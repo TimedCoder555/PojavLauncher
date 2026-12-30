@@ -19,10 +19,8 @@ import java.util.List;
 /**
  * Stores Bedrock/Xbox accounts separately from Java Edition accounts.
  *
- * Bedrock accounts are saved inside:
- *     app-private-data/bedrock_accounts/
- *
- * This prevents the existing Java account spinner from loading them.
+ * Account files are encrypted using BedrockAccountCrypto.
+ * Older plaintext account files are migrated after successful validation.
  */
 public final class BedrockAccountStore {
 
@@ -30,12 +28,9 @@ public final class BedrockAccountStore {
     private static final String FILE_EXTENSION = ".json";
 
     private BedrockAccountStore() {
-        // Utility class. Do not instantiate.
+        // Utility class.
     }
 
-    /**
-     * Returns the separate Bedrock account directory.
-     */
     private static File getAccountDirectory() {
         if (Tools.DIR_DATA == null || Tools.DIR_DATA.isEmpty()) {
             throw new IllegalStateException(
@@ -46,9 +41,6 @@ public final class BedrockAccountStore {
         return new File(Tools.DIR_DATA, DIRECTORY_NAME);
     }
 
-    /**
-     * Creates the Bedrock account directory if necessary.
-     */
     private static void ensureAccountDirectory() throws IOException {
         File directory = getAccountDirectory();
 
@@ -65,12 +57,6 @@ public final class BedrockAccountStore {
         }
     }
 
-    /**
-     * Generates a safe filename using the Xbox XUID.
-     *
-     * XUID is used instead of the username because usernames
-     * can change and are not guaranteed to be unique.
-     */
     private static String getAccountFileName(String xuid) {
         if (!BedrockAccount.isValidXuid(xuid)) {
             throw new IllegalArgumentException(
@@ -81,9 +67,6 @@ public final class BedrockAccountStore {
         return xuid.trim() + FILE_EXTENSION;
     }
 
-    /**
-     * Reads an entire stream without relying on available().
-     */
     private static byte[] readFully(FileInputStream inputStream)
             throws IOException {
 
@@ -101,7 +84,72 @@ public final class BedrockAccountStore {
     }
 
     /**
-     * Saves an authenticated Bedrock account.
+     * Writes data atomically so an interrupted write does not
+     * replace a valid account with a partially written file.
+     */
+    private static void writeAtomically(
+            File accountFile,
+            String content
+    ) throws IOException {
+
+        AtomicFile atomicFile = new AtomicFile(accountFile);
+        FileOutputStream outputStream = null;
+
+        try {
+            outputStream = atomicFile.startWrite();
+
+            outputStream.write(
+                    content.getBytes(StandardCharsets.UTF_8)
+            );
+
+            atomicFile.finishWrite(outputStream);
+            outputStream = null;
+
+        } catch (IOException | RuntimeException exception) {
+
+            if (outputStream != null) {
+                atomicFile.failWrite(outputStream);
+            }
+
+            throw exception;
+        }
+    }
+
+    /**
+     * Validates an account before it is accepted by the store.
+     */
+    private static void validateAccount(
+            BedrockAccount account,
+            String expectedXuid
+    ) throws IOException {
+
+        if (account == null) {
+            throw new IOException(
+                    "Stored Bedrock account is empty"
+            );
+        }
+
+        if (!"BEDROCK".equals(account.accountType)) {
+            throw new IOException(
+                    "Stored account has an invalid account type"
+            );
+        }
+
+        if (!expectedXuid.equals(account.xuid)) {
+            throw new IOException(
+                    "Stored account XUID does not match its filename"
+            );
+        }
+
+        if (!account.hasValidXboxIdentity()) {
+            throw new IOException(
+                    "Stored account does not contain a valid Xbox identity"
+            );
+        }
+    }
+
+    /**
+     * Saves an authenticated Xbox account in encrypted form.
      *
      * Java Edition account storage is not modified.
      */
@@ -136,33 +184,18 @@ public final class BedrockAccountStore {
                 fileName
         );
 
-        AtomicFile atomicFile = new AtomicFile(accountFile);
+        String encryptedData = BedrockAccountCrypto.encrypt(
+                account.toJson()
+        );
 
-        FileOutputStream outputStream = null;
-
-        try {
-            outputStream = atomicFile.startWrite();
-
-            String json = account.toJson();
-
-            outputStream.write(
-                    json.getBytes(StandardCharsets.UTF_8)
-            );
-
-            atomicFile.finishWrite(outputStream);
-
-        } catch (IOException | RuntimeException exception) {
-
-            if (outputStream != null) {
-                atomicFile.failWrite(outputStream);
-            }
-
-            throw exception;
-        }
+        writeAtomically(accountFile, encryptedData);
     }
 
     /**
-     * Loads one Bedrock account using its Xbox XUID.
+     * Loads one account.
+     *
+     * If the file contains legacy plaintext JSON, it is migrated
+     * to encrypted storage after successful validation.
      */
     public static synchronized BedrockAccount load(
             String xuid
@@ -180,41 +213,58 @@ public final class BedrockAccountStore {
             return null;
         }
 
+        String storedData;
+
         AtomicFile atomicFile = new AtomicFile(accountFile);
 
         try (FileInputStream inputStream = atomicFile.openRead()) {
 
             byte[] data = readFully(inputStream);
 
-            String json = new String(
+            storedData = new String(
                     data,
                     StandardCharsets.UTF_8
             );
+        }
 
-            BedrockAccount account =
-                    BedrockAccount.fromJson(json);
+        final String accountJson;
+        final boolean wasEncrypted =
+                BedrockAccountCrypto.isEncrypted(storedData);
 
-            if (!"BEDROCK".equals(account.accountType)) {
-                throw new IOException(
-                        "Stored account has an invalid account type"
-                );
-            }
+        if (wasEncrypted) {
+            accountJson = BedrockAccountCrypto.decrypt(storedData);
+        } else {
+            // Legacy plaintext account. Validate before migration.
+            accountJson = storedData;
+        }
 
-            if (!normalizedXuid.equals(account.xuid)) {
-                throw new IOException(
-                        "Stored account XUID does not match its filename"
-                );
-            }
+        final BedrockAccount account;
 
-            return account;
-
+        try {
+            account = BedrockAccount.fromJson(accountJson);
         } catch (JsonSyntaxException exception) {
-
             throw new IOException(
                     "Stored Bedrock account data is invalid",
                     exception
             );
         }
+
+        validateAccount(account, normalizedXuid);
+
+        /*
+         * Migrate only after successful decryption/parsing/validation.
+         * If encryption or writing fails, the original file remains
+         * recoverable through AtomicFile.
+         */
+        if (!wasEncrypted) {
+            String encryptedData = BedrockAccountCrypto.encrypt(
+                    account.toJson()
+            );
+
+            writeAtomically(accountFile, encryptedData);
+        }
+
+        return account;
     }
 
     /**
@@ -253,8 +303,10 @@ public final class BedrockAccountStore {
                 }
 
             } catch (IOException | IllegalArgumentException exception) {
-                // Skip invalid account files.
-                // Never log account tokens or credentials.
+                /*
+                 * Skip invalid or undecryptable files.
+                 * Never log tokens or account credentials.
+                 */
             }
         }
 
@@ -263,8 +315,6 @@ public final class BedrockAccountStore {
 
     /**
      * Deletes a saved Bedrock account using its Xbox XUID.
-     *
-     * Does not affect Java Edition accounts.
      */
     public static synchronized boolean delete(
             String xuid
@@ -282,14 +332,13 @@ public final class BedrockAccountStore {
         }
 
         AtomicFile atomicFile = new AtomicFile(accountFile);
-
         atomicFile.delete();
 
         return !accountFile.exists();
     }
 
     /**
-     * Checks whether a Bedrock account is already saved.
+     * Checks whether a Bedrock account file exists.
      */
     public static synchronized boolean exists(
             String xuid
