@@ -1,3 +1,4 @@
+
 package net.kdt.pojavlaunch.authenticator.microsoft;
 
 import static net.kdt.pojavlaunch.PojavApplication.sExecutorService;
@@ -15,6 +16,8 @@ import net.kdt.pojavlaunch.Tools;
 import net.kdt.pojavlaunch.authenticator.listener.DoneListener;
 import net.kdt.pojavlaunch.authenticator.listener.ErrorListener;
 import net.kdt.pojavlaunch.authenticator.listener.ProgressListener;
+import net.kdt.pojavlaunch.value.BedrockAccount;
+import net.kdt.pojavlaunch.value.BedrockAccountStore;
 import net.kdt.pojavlaunch.value.MinecraftAccount;
 
 import org.json.JSONArray;
@@ -32,322 +35,848 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Map;
 
-/** Allow to perform a background login on a given account */
-// TODO handle connection errors !
+/**
+ * Handles Microsoft authentication for Java and Bedrock account types.
+ *
+ * Java accounts continue using the original MinecraftAccount flow.
+ * Bedrock accounts use a separate BedrockAccount storage flow.
+ *
+ * Xbox identity is not a Minecraft Java profile.
+ */
 public class MicrosoftBackgroundLogin {
-    private static final String authTokenUrl = "https://login.live.com/oauth20_token.srf";
-    private static final String xblAuthUrl = "https://user.auth.xboxlive.com/user/authenticate";
-    private static final String xstsAuthUrl = "https://xsts.auth.xboxlive.com/xsts/authorize";
-    private static final String mcLoginUrl = "https://api.minecraftservices.com/authentication/login_with_xbox";
-    private static final String mcProfileUrl = "https://api.minecraftservices.com/minecraft/profile";
-    private static final String mcStoreUrl = "https://api.minecraftservices.com/entitlements/mcstore";
+
+    private static final String TAG = "MicrosoftAuth";
+
+    private static final String authTokenUrl =
+            "https://login.live.com/oauth20_token.srf";
+
+    private static final String xblAuthUrl =
+            "https://user.auth.xboxlive.com/user/authenticate";
+
+    private static final String xstsAuthUrl =
+            "https://xsts.auth.xboxlive.com/xsts/authorize";
+
+    private static final String mcLoginUrl =
+            "https://api.minecraftservices.com/authentication/login_with_xbox";
+
+    private static final String mcProfileUrl =
+            "https://api.minecraftservices.com/minecraft/profile";
+
+    private static final String mcStoreUrl =
+            "https://api.minecraftservices.com/entitlements/mcstore";
 
     private final boolean mIsRefresh;
     private final String mAuthCode;
+
     private static final Map<Long, Integer> XSTS_ERRORS;
+
     static {
         XSTS_ERRORS = new ArrayMap<>();
+
         XSTS_ERRORS.put(2148916233L, R.string.xerr_no_account);
         XSTS_ERRORS.put(2148916235L, R.string.xerr_not_available);
-        XSTS_ERRORS.put(2148916236L ,R.string.xerr_adult_verification);
-        XSTS_ERRORS.put(2148916237L ,R.string.xerr_adult_verification);
-        XSTS_ERRORS.put(2148916238L ,R.string.xerr_child);
+        XSTS_ERRORS.put(2148916236L, R.string.xerr_adult_verification);
+        XSTS_ERRORS.put(2148916237L, R.string.xerr_adult_verification);
+        XSTS_ERRORS.put(2148916238L, R.string.xerr_child);
     }
 
-    /* Fields used to fill the account  */
+    /* Microsoft authentication data */
+
     public String msRefreshToken;
     public String mcName;
     public String mcToken;
     public String mcUuid;
+
     public boolean doesOwnGame;
     public long expiresAt;
 
-    public MicrosoftBackgroundLogin(boolean isRefresh, String authCode){
+    private String xboxAccessToken;
+    private String xboxUserHash;
+    private String xboxXuid;
+    private String xboxGamertag;
+
+    /**
+     * Callback for a successfully authenticated Bedrock account.
+     *
+     * This is separate from DoneListener because DoneListener
+     * returns a MinecraftAccount.
+     */
+    public interface BedrockDoneListener {
+        void onBedrockLoginDone(@NonNull BedrockAccount account);
+    }
+
+    public MicrosoftBackgroundLogin(
+            boolean isRefresh,
+            String authCode
+    ) {
         mIsRefresh = isRefresh;
         mAuthCode = authCode;
     }
 
-    /** Performs a full login, calling back listeners appropriately  */
-    public void performLogin(@Nullable final ProgressListener progressListener,
-                             @Nullable final DoneListener doneListener,
-                             @Nullable final ErrorListener errorListener){
+    /**
+     * Original Java Edition login method.
+     *
+     * Existing callers can continue using this method.
+     */
+    public void performLogin(
+            @Nullable final ProgressListener progressListener,
+            @Nullable final DoneListener doneListener,
+            @Nullable final ErrorListener errorListener
+    ) {
+
         sExecutorService.execute(() -> {
+
             try {
+
                 notifyProgress(progressListener, 1);
-                String accessToken = acquireAccessToken(mIsRefresh, mAuthCode);
+
+                String accessToken =
+                        acquireAccessToken(mIsRefresh, mAuthCode);
+
                 notifyProgress(progressListener, 2);
-                String xboxLiveToken = acquireXBLToken(accessToken);
+
+                String xboxLiveToken =
+                        acquireXBLToken(accessToken);
+
                 notifyProgress(progressListener, 3);
-                String[] xsts = acquireXsts(xboxLiveToken);
+
+                String[] xsts =
+                        acquireXsts(xboxLiveToken);
+
                 notifyProgress(progressListener, 4);
-                String mcToken = acquireMinecraftToken(xsts[0], xsts[1]);
+
+                String minecraftToken =
+                        acquireMinecraftToken(xsts[0], xsts[1]);
+
                 notifyProgress(progressListener, 5);
-                fetchOwnedItems(mcToken);
-                checkMcProfile(mcToken);
 
-                MinecraftAccount acc = MinecraftAccount.load(mcName);
-                if(acc == null) acc = new MinecraftAccount();
-                acc.xuid = xsts[0];
-                acc.clientToken = "0"; /* FIXME */
-                acc.accessToken = mcToken;
-                acc.username = mcName;
-                acc.profileId = mcUuid;
-                acc.isMicrosoft = true;
-                acc.msaRefreshToken = msRefreshToken;
-                acc.expiresAt = expiresAt;
-                acc.updateSkinFace();
-                acc.save();
+                fetchOwnedItems(minecraftToken);
 
-                if(doneListener != null) {
-                    MinecraftAccount finalAcc = acc;
-                    Tools.runOnUiThread(() -> doneListener.onLoginDone(finalAcc));
+                checkMcProfile(minecraftToken);
+
+                /*
+                 * Keep Java accounts in their original storage.
+                 *
+                 * xsts[0] = Xbox User Hash (uhs)
+                 * xsts[1] = XSTS token
+                 * xsts[2] = Xbox XUID
+                 */
+
+                MinecraftAccount account =
+                        MinecraftAccount.load(mcName);
+
+                if (account == null) {
+                    account = new MinecraftAccount();
                 }
 
-            }catch (Exception e){
-                Log.e("MicroAuth", "Exception thrown during authentication", e);
-                if(errorListener != null)
-                    Tools.runOnUiThread(() -> errorListener.onLoginError(e));
+                account.xuid = xsts[2] == null ? "" : xsts[2];
+
+                account.clientToken = "0";
+                account.accessToken = minecraftToken;
+                account.username = mcName;
+                account.profileId = mcUuid;
+                account.isMicrosoft = true;
+                account.msaRefreshToken = msRefreshToken;
+                account.expiresAt = expiresAt;
+
+                account.updateSkinFace();
+                account.save();
+
+                if (doneListener != null) {
+
+                    MinecraftAccount finalAccount = account;
+
+                    Tools.runOnUiThread(
+                            () -> doneListener.onLoginDone(finalAccount)
+                    );
+                }
+
+            } catch (Exception exception) {
+
+                Log.e(TAG, "Java account authentication failed");
+
+                if (errorListener != null) {
+                    Tools.runOnUiThread(
+                            () -> errorListener.onLoginError(exception)
+                    );
+                }
+
+            } finally {
+
+                ProgressLayout.clearProgress(
+                        ProgressLayout.AUTHENTICATE_MICROSOFT
+                );
             }
-            ProgressLayout.clearProgress(ProgressLayout.AUTHENTICATE_MICROSOFT);
         });
     }
 
-    public String acquireAccessToken(boolean isRefresh, String authcode) throws IOException, JSONException {
+    /**
+     * Separate Bedrock/Xbox account login method.
+     *
+     * This method does not:
+     * - Create a MinecraftAccount.
+     * - Request a Minecraft Java access token.
+     * - Request a Java profile.
+     * - Save anything in the Java account directory.
+     *
+     * It saves the authenticated Xbox identity separately.
+     */
+    public void performBedrockLogin(
+            @Nullable final ProgressListener progressListener,
+            @Nullable final BedrockDoneListener doneListener,
+            @Nullable final ErrorListener errorListener
+    ) {
+
+        sExecutorService.execute(() -> {
+
+            try {
+
+                notifyProgress(progressListener, 1);
+
+                String microsoftAccessToken =
+                        acquireAccessToken(mIsRefresh, mAuthCode);
+
+                notifyProgress(progressListener, 2);
+
+                xboxAccessToken =
+                        acquireXBLToken(microsoftAccessToken);
+
+                notifyProgress(progressListener, 3);
+
+                String[] xsts =
+                        acquireXsts(xboxAccessToken);
+
+                notifyProgress(progressListener, 4);
+
+                /*
+                 * XSTS values:
+                 *
+                 * [0] Xbox User Hash (uhs)
+                 * [1] XSTS token
+                 * [2] Xbox XUID
+                 * [3] Xbox gamertag
+                 */
+
+                xboxUserHash = xsts[0];
+                xboxXuid = xsts[2];
+                xboxGamertag = xsts[3];
+
+                if (xboxXuid == null || xboxXuid.trim().isEmpty()) {
+                    throw new IOException(
+                            "Xbox authentication succeeded, but the Xbox XUID was unavailable."
+                    );
+                }
+
+                if (msRefreshToken == null
+                        || msRefreshToken.trim().isEmpty()) {
+
+                    throw new IOException(
+                            "Microsoft did not provide a refresh token."
+                    );
+                }
+
+                /*
+                 * Do not request a Minecraft Java profile here.
+                 * An Xbox account is not automatically a Java profile.
+                 */
+
+                BedrockAccount account = new BedrockAccount();
+
+                account.username =
+                        xboxGamertag == null || xboxGamertag.isEmpty()
+                                ? "Xbox User"
+                                : xboxGamertag;
+
+                account.xuid = xboxXuid;
+
+                account.msaRefreshToken = msRefreshToken;
+
+                account.xboxAccessToken = xboxAccessToken;
+
+                account.expiresAt = expiresAt;
+
+                account.isXboxAuthenticated = true;
+
+                /*
+                 * Xbox authentication does not prove Bedrock ownership.
+                 * Keep this false until a reliable ownership check exists.
+                 */
+
+                account.isBedrockOwnershipVerified = false;
+
+                account.accountType = "BEDROCK";
+
+                notifyProgress(progressListener, 5);
+
+                BedrockAccountStore.save(account);
+
+                if (doneListener != null) {
+
+                    Tools.runOnUiThread(
+                            () -> doneListener.onBedrockLoginDone(account)
+                    );
+                }
+
+            } catch (Exception exception) {
+
+                Log.e(TAG, "Bedrock account authentication failed");
+
+                if (errorListener != null) {
+                    Tools.runOnUiThread(
+                            () -> errorListener.onLoginError(exception)
+                    );
+                }
+
+            } finally {
+
+                ProgressLayout.clearProgress(
+                        ProgressLayout.AUTHENTICATE_MICROSOFT
+                );
+            }
+        });
+    }
+
+    /**
+     * Exchanges an authorization code or refresh token
+     * for a Microsoft access token.
+     */
+    public String acquireAccessToken(
+            boolean isRefresh,
+            String authCode
+    ) throws IOException, JSONException {
+
         URL url = new URL(authTokenUrl);
-        Log.i("MicrosoftLogin", "isRefresh=" + isRefresh + ", authCode= "+authcode);
 
         String formData = convertToFormData(
                 "client_id", "00000000402b5328",
-                isRefresh ? "refresh_token" : "code", authcode,
-                "grant_type", isRefresh ? "refresh_token" : "authorization_code",
-                "redirect_url", "https://login.live.com/oauth20_desktop.srf",
-                "scope", "service::user.auth.xboxlive.com::MBI_SSL"
+                isRefresh ? "refresh_token" : "code", authCode,
+                "grant_type",
+                isRefresh ? "refresh_token" : "authorization_code",
+                "redirect_url",
+                "https://login.live.com/oauth20_desktop.srf",
+                "scope",
+                "service::user.auth.xboxlive.com::MBI_SSL"
         );
 
-        Log.i("MicroAuth", formData);
+        HttpURLConnection conn =
+                (HttpURLConnection) url.openConnection();
 
-        //да пошла yf[eq1 она ваша джава 11
-        HttpURLConnection conn = (HttpURLConnection)url.openConnection();
-        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-        conn.setRequestProperty("charset", "utf-8");
-        conn.setRequestProperty("Content-Length", Integer.toString(formData.getBytes(StandardCharsets.UTF_8).length));
-        conn.setRequestMethod("POST");
-        conn.setUseCaches(false);
-        conn.setDoInput(true);
-        conn.setDoOutput(true);
-        conn.connect();
-        try(OutputStream wr = conn.getOutputStream()) {
-            wr.write(formData.getBytes(StandardCharsets.UTF_8));
-        }
-        if(conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
-            JSONObject jo = new JSONObject(Tools.read(conn.getInputStream()));
-            msRefreshToken = jo.getString("refresh_token");
-            conn.disconnect();
-            Log.i("MicrosoftLogin","Acess Token = " + jo.getString("access_token"));
-            return jo.getString("access_token");
-            //acquireXBLToken(jo.getString("access_token"));
-        }else{
+        try {
+
+            conn.setRequestProperty(
+                    "Content-Type",
+                    "application/x-www-form-urlencoded"
+            );
+
+            conn.setRequestProperty("charset", "utf-8");
+
+            conn.setRequestMethod("POST");
+
+            conn.setUseCaches(false);
+            conn.setDoInput(true);
+            conn.setDoOutput(true);
+
+            conn.connect();
+
+            try (OutputStream output = conn.getOutputStream()) {
+                output.write(
+                        formData.getBytes(StandardCharsets.UTF_8)
+                );
+            }
+
+            if (isSuccessful(conn)) {
+
+                JSONObject response =
+                        new JSONObject(Tools.read(conn.getInputStream()));
+
+                msRefreshToken =
+                        response.getString("refresh_token");
+
+                long expiresIn =
+                        response.optLong("expires_in", 3600L);
+
+                expiresAt =
+                        System.currentTimeMillis()
+                                + expiresIn * 1000L;
+
+                return response.getString("access_token");
+
+            }
+
             throw getResponseThrowable(conn);
+
+        } finally {
+            conn.disconnect();
         }
     }
 
-    private String acquireXBLToken(String accessToken) throws IOException, JSONException {
+    /**
+     * Performs Xbox Live authentication.
+     */
+    private String acquireXBLToken(
+            String accessToken
+    ) throws IOException, JSONException {
+
         URL url = new URL(xblAuthUrl);
 
         JSONObject data = new JSONObject();
         JSONObject properties = new JSONObject();
+
         properties.put("AuthMethod", "RPS");
         properties.put("SiteName", "user.auth.xboxlive.com");
         properties.put("RpsTicket", accessToken);
-        data.put("Properties",properties);
+
+        data.put("Properties", properties);
         data.put("RelyingParty", "http://auth.xboxlive.com");
         data.put("TokenType", "JWT");
 
-        String req = data.toString();
-        HttpURLConnection conn = (HttpURLConnection)url.openConnection();
-        setCommonProperties(conn, req);
-        conn.connect();
+        String request = data.toString();
 
-        try(OutputStream wr = conn.getOutputStream()) {
-            wr.write(req.getBytes(StandardCharsets.UTF_8));
-        }
-        if(conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
-            JSONObject jo = new JSONObject(Tools.read(conn.getInputStream()));
-            conn.disconnect();
-            Log.i("MicrosoftLogin","Xbl Token = "+jo.getString("Token"));
-            return jo.getString("Token");
-            //acquireXsts(jo.getString("Token"));
-        }else{
+        HttpURLConnection conn =
+                (HttpURLConnection) url.openConnection();
+
+        try {
+
+            setCommonProperties(conn, request);
+
+            conn.connect();
+
+            try (OutputStream output = conn.getOutputStream()) {
+                output.write(
+                        request.getBytes(StandardCharsets.UTF_8)
+                );
+            }
+
+            if (isSuccessful(conn)) {
+
+                JSONObject response =
+                        new JSONObject(Tools.read(conn.getInputStream()));
+
+                return response.getString("Token");
+            }
+
             throw getResponseThrowable(conn);
+
+        } finally {
+            conn.disconnect();
         }
     }
 
-    /** @return [uhs, token]*/
-    private @NonNull String[] acquireXsts(String xblToken) throws IOException, JSONException {
+    /**
+     * Performs Xbox Security Token Service authentication.
+     *
+     * Return values:
+     * [0] Xbox User Hash (uhs)
+     * [1] XSTS token
+     * [2] Xbox XUID
+     * [3] Xbox gamertag
+     */
+    private @NonNull String[] acquireXsts(
+            String xblToken
+    ) throws IOException, JSONException {
+
         URL url = new URL(xstsAuthUrl);
 
         JSONObject data = new JSONObject();
         JSONObject properties = new JSONObject();
+
         properties.put("SandboxId", "RETAIL");
-        properties.put("UserTokens", new JSONArray(Collections.singleton(xblToken)));
+
+        properties.put(
+                "UserTokens",
+                new JSONArray(Collections.singleton(xblToken))
+        );
+
         data.put("Properties", properties);
         data.put("RelyingParty", "rp://api.minecraftservices.com/");
         data.put("TokenType", "JWT");
 
-        String req = data.toString();
-        Log.i("MicroAuth", req);
-        HttpURLConnection conn = (HttpURLConnection)url.openConnection();
-        setCommonProperties(conn, req);
-        Log.i("MicroAuth", conn.getRequestMethod());
-        conn.connect();
+        String request = data.toString();
 
-        try(OutputStream wr = conn.getOutputStream()) {
-            wr.write(req.getBytes(StandardCharsets.UTF_8));
-        }
+        HttpURLConnection conn =
+                (HttpURLConnection) url.openConnection();
 
-        if(conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
-            JSONObject jo = new JSONObject(Tools.read(conn.getInputStream()));
-            String uhs = jo.getJSONObject("DisplayClaims").getJSONArray("xui").getJSONObject(0).getString("uhs");
-            String token = jo.getString("Token");
-            conn.disconnect();
-            Log.i("MicrosoftLogin","Xbl Xsts = " + token + "; Uhs = " + uhs);
-            return new String[]{uhs, token};
-            //acquireMinecraftToken(uhs,jo.getString("Token"));
-        }else if(conn.getResponseCode() == 401) {
-            String responseContents = Tools.read(conn.getErrorStream());
-            JSONObject jo = new JSONObject(responseContents);
-            long xerr = jo.optLong("XErr", -1);
-            Integer locale_id = XSTS_ERRORS.get(xerr);
-            if(locale_id != null) {
-                throw new PresentedException(new RuntimeException(responseContents), locale_id);
+        try {
+
+            setCommonProperties(conn, request);
+
+            conn.connect();
+
+            try (OutputStream output = conn.getOutputStream()) {
+                output.write(
+                        request.getBytes(StandardCharsets.UTF_8)
+                );
             }
-            throw new PresentedException(new RuntimeException(responseContents), R.string.xerr_unknown, xerr);
-        }else{
+
+            int responseCode = conn.getResponseCode();
+
+            if (responseCode >= 200 && responseCode < 300) {
+
+                JSONObject response =
+                        new JSONObject(Tools.read(conn.getInputStream()));
+
+                JSONObject displayClaims =
+                        response.getJSONObject("DisplayClaims");
+
+                JSONArray xui =
+                        displayClaims.getJSONArray("xui");
+
+                JSONObject userClaims =
+                        xui.getJSONObject(0);
+
+                String uhs =
+                        userClaims.getString("uhs");
+
+                String xstsToken =
+                        response.getString("Token");
+
+                /*
+                 * These claims can vary by response.
+                 * Never treat uhs as the XUID.
+                 */
+
+                String xuid =
+                        userClaims.optString("xid", "");
+
+                String gamertag =
+                        userClaims.optString("gtg", "");
+
+                return new String[] {
+                        uhs,
+                        xstsToken,
+                        xuid,
+                        gamertag
+                };
+            }
+
+            if (responseCode == 401) {
+
+                String responseContents =
+                        Tools.read(conn.getErrorStream());
+
+                JSONObject response =
+                        new JSONObject(responseContents);
+
+                long xerr =
+                        response.optLong("XErr", -1);
+
+                Integer localeId =
+                        XSTS_ERRORS.get(xerr);
+
+                if (localeId != null) {
+
+                    throw new PresentedException(
+                            new RuntimeException(
+                                    "Xbox authentication was rejected."
+                            ),
+                            localeId
+                    );
+                }
+
+                throw new PresentedException(
+                        new RuntimeException(
+                                "Xbox authentication was rejected."
+                        ),
+                        R.string.xerr_unknown,
+                        xerr
+                );
+            }
+
             throw getResponseThrowable(conn);
+
+        } finally {
+            conn.disconnect();
         }
     }
 
-    private String acquireMinecraftToken(String xblUhs, String xblXsts) throws IOException, JSONException {
+    /**
+     * Exchanges Xbox XSTS credentials for a Minecraft Java token.
+     *
+     * Used only by the original Java Edition login flow.
+     */
+    private String acquireMinecraftToken(
+            String xblUhs,
+            String xblXsts
+    ) throws IOException, JSONException {
+
         URL url = new URL(mcLoginUrl);
 
         JSONObject data = new JSONObject();
-        data.put("identityToken", "XBL3.0 x=" + xblUhs + ";" + xblXsts);
 
-        String req = data.toString();
-        HttpURLConnection conn = (HttpURLConnection)url.openConnection();
-        setCommonProperties(conn, req);
-        conn.connect();
+        data.put(
+                "identityToken",
+                "XBL3.0 x=" + xblUhs + ";" + xblXsts
+        );
 
-        try(OutputStream wr = conn.getOutputStream()) {
-            wr.write(req.getBytes(StandardCharsets.UTF_8));
-        }
+        String request = data.toString();
 
-        if(conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
-            expiresAt = System.currentTimeMillis() + 86400000;
-            JSONObject jo = new JSONObject(Tools.read(conn.getInputStream()));
-            conn.disconnect();
-            Log.i("MicrosoftLogin","MC token: "+jo.getString("access_token"));
-            mcToken = jo.getString("access_token");
-            //checkMcProfile(jo.getString("access_token"));
-            return jo.getString("access_token");
-        }else{
+        HttpURLConnection conn =
+                (HttpURLConnection) url.openConnection();
+
+        try {
+
+            setCommonProperties(conn, request);
+
+            conn.connect();
+
+            try (OutputStream output = conn.getOutputStream()) {
+                output.write(
+                        request.getBytes(StandardCharsets.UTF_8)
+                );
+            }
+
+            if (isSuccessful(conn)) {
+
+                JSONObject response =
+                        new JSONObject(Tools.read(conn.getInputStream()));
+
+                mcToken =
+                        response.getString("access_token");
+
+                long expiresIn =
+                        response.optLong("expires_in", 86400L);
+
+                expiresAt =
+                        System.currentTimeMillis()
+                                + expiresIn * 1000L;
+
+                return mcToken;
+            }
+
             throw getResponseThrowable(conn);
+
+        } finally {
+            conn.disconnect();
         }
     }
 
-    private void fetchOwnedItems(String mcAccessToken) throws IOException {
+    /**
+     * Original Java entitlement request.
+     */
+    private void fetchOwnedItems(
+            String mcAccessToken
+    ) throws IOException {
+
         URL url = new URL(mcStoreUrl);
 
-        HttpURLConnection conn = (HttpURLConnection)url.openConnection();
-        conn.setRequestProperty("Authorization", "Bearer " + mcAccessToken);
-        conn.setUseCaches(false);
-        conn.connect();
-        if(conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
-            throw getResponseThrowable(conn);
+        HttpURLConnection conn =
+                (HttpURLConnection) url.openConnection();
+
+        try {
+
+            conn.setRequestProperty(
+                    "Authorization",
+                    "Bearer " + mcAccessToken
+            );
+
+            conn.setUseCaches(false);
+            conn.connect();
+
+            if (!isSuccessful(conn)) {
+                throw getResponseThrowable(conn);
+            }
+
+        } finally {
+            conn.disconnect();
         }
-        // We don't need any data from this request, it just needs to happen in order for
-        // the MS servers to work properly. The data from this is practically useless
-        // as it does not indicate whether the user owns the game through Game Pass.
     }
 
-    private void checkMcProfile(String mcAccessToken) throws IOException, JSONException {
+    /**
+     * Checks the Minecraft Java profile.
+     *
+     * This method is used only by Java Edition login.
+     */
+    private void checkMcProfile(
+            String mcAccessToken
+    ) throws IOException, JSONException {
+
         URL url = new URL(mcProfileUrl);
 
-        HttpURLConnection conn = (HttpURLConnection)url.openConnection();
-        conn.setRequestProperty("Authorization", "Bearer " + mcAccessToken);
-        conn.setUseCaches(false);
-        conn.connect();
+        HttpURLConnection conn =
+                (HttpURLConnection) url.openConnection();
 
-        if(conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
-            String s= Tools.read(conn.getInputStream());
-            conn.disconnect();
-            Log.i("MicrosoftLogin","profile:" + s);
-            JSONObject jsonObject = new JSONObject(s);
-            String name = (String) jsonObject.get("name");
-            String uuid = (String) jsonObject.get("id");
-            String uuidDashes = uuid.replaceFirst(
-                    "(\\p{XDigit}{8})(\\p{XDigit}{4})(\\p{XDigit}{4})(\\p{XDigit}{4})(\\p{XDigit}+)", "$1-$2-$3-$4-$5"
-            );
-            doesOwnGame = true;
-            Log.i("MicrosoftLogin","UserName = " + name);
-            Log.i("MicrosoftLogin","Uuid Minecraft = " + uuidDashes);
-            mcName=name;
-            mcUuid=uuidDashes;
-        }else{
-            Log.i("MicrosoftLogin","It seems that this Microsoft Account does not own the game.");
-            doesOwnGame = false;
-            mcName = "Demo.Player";
-            mcUuid = "00000000-0000-0000-0000-000000000000";
-            //throw new PresentedException(new RuntimeException(conn.getResponseMessage()), R.string.minecraft_not_owned);
-            //throwResponseError(conn);
-        }
-    }
-
-    /** Wrapper to ease notifying the listener */
-    private void notifyProgress(@Nullable ProgressListener listener, int step){
-        if(listener != null){
-            Tools.runOnUiThread(() -> listener.onLoginProgress(step));
-        }
-        ProgressLayout.setProgress(ProgressLayout.AUTHENTICATE_MICROSOFT, step*20);
-    }
-
-
-    /** Set common properties for the connection. Given that all requests are POST, interactivity is always enabled */
-    private static void setCommonProperties(HttpURLConnection conn, String formData) {
-        conn.setRequestProperty("Content-Type", "application/json");
-        conn.setRequestProperty("Accept", "application/json");
-        conn.setRequestProperty("charset", "utf-8");
         try {
-            conn.setRequestProperty("Content-Length", Integer.toString(formData.getBytes(StandardCharsets.UTF_8).length));
-            conn.setRequestMethod("POST");
-        }catch (ProtocolException e) {
-            Log.e("MicrosoftAuth", e.toString());
+
+            conn.setRequestProperty(
+                    "Authorization",
+                    "Bearer " + mcAccessToken
+            );
+
+            conn.setUseCaches(false);
+            conn.connect();
+
+            if (isSuccessful(conn)) {
+
+                String response =
+                        Tools.read(conn.getInputStream());
+
+                JSONObject profile =
+                        new JSONObject(response);
+
+                String name =
+                        profile.getString("name");
+
+                String uuid =
+                        profile.getString("id");
+
+                String uuidDashes = uuid.replaceFirst(
+                        "(\\p{XDigit}{8})(\\p{XDigit}{4})(\\p{XDigit}{4})(\\p{XDigit}{4})(\\p{XDigit}+)",
+                        "$1-$2-$3-$4-$5"
+                );
+
+                doesOwnGame = true;
+
+                mcName = name;
+                mcUuid = uuidDashes;
+
+            } else {
+
+                /*
+                 * Preserve the original Java login fallback.
+                 * This does not create a valid Java profile.
+                 */
+
+                doesOwnGame = false;
+
+                mcName = "Demo.Player";
+
+                mcUuid =
+                        "00000000-0000-0000-0000-000000000000";
+            }
+
+        } finally {
+            conn.disconnect();
         }
+    }
+
+    /**
+     * Updates authentication progress.
+     */
+    private void notifyProgress(
+            @Nullable ProgressListener listener,
+            int step
+    ) {
+
+        if (listener != null) {
+            Tools.runOnUiThread(
+                    () -> listener.onLoginProgress(step)
+            );
+        }
+
+        ProgressLayout.setProgress(
+                ProgressLayout.AUTHENTICATE_MICROSOFT,
+                step * 20
+        );
+    }
+
+    /**
+     * Configures a JSON POST connection.
+     */
+    private static void setCommonProperties(
+            HttpURLConnection conn,
+            String formData
+    ) {
+
+        conn.setRequestProperty(
+                "Content-Type",
+                "application/json"
+        );
+
+        conn.setRequestProperty(
+                "Accept",
+                "application/json"
+        );
+
+        conn.setRequestProperty("charset", "utf-8");
+
+        try {
+
+            conn.setRequestProperty(
+                    "Content-Length",
+                    Integer.toString(
+                            formData.getBytes(StandardCharsets.UTF_8).length
+                    )
+            );
+
+            conn.setRequestMethod("POST");
+
+        } catch (ProtocolException exception) {
+
+            Log.e(TAG, "Could not configure authentication request");
+        }
+
         conn.setUseCaches(false);
         conn.setDoInput(true);
         conn.setDoOutput(true);
     }
 
     /**
-     * @param data A series a strings: key1, value1, key2, value2...
-     * @return the data converted as a form string for a POST request
+     * Converts key/value pairs into URL-encoded form data.
      */
-    private static String convertToFormData(String... data) throws UnsupportedEncodingException {
+    private static String convertToFormData(
+            String... data
+    ) throws UnsupportedEncodingException {
+
         StringBuilder builder = new StringBuilder();
-        for(int i=0; i<data.length; i+=2){
-            if (builder.length() > 0) builder.append("&");
-            builder.append(URLEncoder.encode(data[i], "UTF-8"))
-                    .append("=")
-                    .append(URLEncoder.encode(data[i+1], "UTF-8"));
+
+        for (int i = 0; i < data.length; i += 2) {
+
+            if (builder.length() > 0) {
+                builder.append("&");
+            }
+
+            builder.append(
+                    URLEncoder.encode(data[i], "UTF-8")
+            );
+
+            builder.append("=");
+
+            builder.append(
+                    URLEncoder.encode(data[i + 1], "UTF-8")
+            );
         }
+
         return builder.toString();
     }
 
-    private RuntimeException getResponseThrowable(HttpURLConnection conn) throws IOException {
-        Log.i("MicrosoftLogin", "Error code: " + conn.getResponseCode() + ": " + conn.getResponseMessage());
-        if(conn.getResponseCode() == 429) {
-            return new PresentedException(R.string.microsoft_login_retry_later);
+    /**
+     * Checks whether an HTTP response indicates success.
+     */
+    private static boolean isSuccessful(
+            HttpURLConnection conn
+    ) throws IOException {
+
+        int responseCode = conn.getResponseCode();
+
+        return responseCode >= 200 && responseCode < 300;
+    }
+
+    /**
+     * Creates an authentication error without exposing credentials.
+     */
+    private RuntimeException getResponseThrowable(
+            HttpURLConnection conn
+    ) throws IOException {
+
+        int responseCode = conn.getResponseCode();
+
+        Log.w(
+                TAG,
+                "Authentication request failed with HTTP "
+                        + responseCode
+        );
+
+        if (responseCode == 429) {
+            return new PresentedException(
+                    R.string.microsoft_login_retry_later
+            );
         }
-        return new RuntimeException(conn.getResponseMessage());
+
+        return new RuntimeException(
+                "Authentication request failed. HTTP "
+                        + responseCode
+                        + ": "
+                        + conn.getResponseMessage()
+        );
     }
 }
