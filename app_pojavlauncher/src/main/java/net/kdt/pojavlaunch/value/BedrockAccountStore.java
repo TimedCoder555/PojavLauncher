@@ -7,6 +7,7 @@ import com.google.gson.JsonSyntaxException;
 
 import net.kdt.pojavlaunch.Tools;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -71,21 +72,32 @@ public final class BedrockAccountStore {
      * can change and are not guaranteed to be unique.
      */
     private static String getAccountFileName(String xuid) {
-        if (xuid == null || xuid.trim().isEmpty()) {
+        if (!BedrockAccount.isValidXuid(xuid)) {
             throw new IllegalArgumentException(
-                    "Xbox XUID is required"
+                    "A valid numeric Xbox XUID is required"
             );
         }
 
-        String safeXuid = xuid.trim();
+        return xuid.trim() + FILE_EXTENSION;
+    }
 
-        if (!safeXuid.matches("[A-Za-z0-9_-]+")) {
-            throw new IllegalArgumentException(
-                    "Xbox XUID contains invalid characters"
-            );
+    /**
+     * Reads an entire stream without relying on available().
+     */
+    private static byte[] readFully(FileInputStream inputStream)
+            throws IOException {
+
+        ByteArrayOutputStream outputStream =
+                new ByteArrayOutputStream();
+
+        byte[] buffer = new byte[4096];
+        int count;
+
+        while ((count = inputStream.read(buffer)) != -1) {
+            outputStream.write(buffer, 0, count);
         }
 
-        return safeXuid + FILE_EXTENSION;
+        return outputStream.toByteArray();
     }
 
     /**
@@ -131,7 +143,7 @@ public final class BedrockAccountStore {
         try {
             outputStream = atomicFile.startWrite();
 
-            String json = Tools.GLOBAL_GSON.toJson(account);
+            String json = account.toJson();
 
             outputStream.write(
                     json.getBytes(StandardCharsets.UTF_8)
@@ -156,7 +168,8 @@ public final class BedrockAccountStore {
             String xuid
     ) throws IOException {
 
-        String fileName = getAccountFileName(xuid);
+        String normalizedXuid = xuid == null ? "" : xuid.trim();
+        String fileName = getAccountFileName(normalizedXuid);
 
         File accountFile = new File(
                 getAccountDirectory(),
@@ -171,28 +184,10 @@ public final class BedrockAccountStore {
 
         try (FileInputStream inputStream = atomicFile.openRead()) {
 
-            byte[] data = new byte[inputStream.available()];
-
-            int offset = 0;
-
-            while (offset < data.length) {
-                int count = inputStream.read(
-                        data,
-                        offset,
-                        data.length - offset
-                );
-
-                if (count == -1) {
-                    break;
-                }
-
-                offset += count;
-            }
+            byte[] data = readFully(inputStream);
 
             String json = new String(
                     data,
-                    0,
-                    offset,
                     StandardCharsets.UTF_8
             );
 
@@ -205,7 +200,7 @@ public final class BedrockAccountStore {
                 );
             }
 
-            if (!xuid.equals(account.xuid)) {
+            if (!normalizedXuid.equals(account.xuid)) {
                 throw new IOException(
                         "Stored account XUID does not match its filename"
                 );
@@ -214,6 +209,7 @@ public final class BedrockAccountStore {
             return account;
 
         } catch (JsonSyntaxException exception) {
+
             throw new IOException(
                     "Stored Bedrock account data is invalid",
                     exception
