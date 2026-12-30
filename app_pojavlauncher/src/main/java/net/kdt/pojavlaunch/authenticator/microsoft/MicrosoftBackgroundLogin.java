@@ -262,9 +262,13 @@ public class MicrosoftBackgroundLogin {
         conn.setRequestProperty("Authorization", "Bearer " + mcAccessToken);
         conn.setUseCaches(false);
         conn.connect();
+        
+        // PATCHED: Ignore errors here so it doesn't crash for free accounts
         if(conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
-            throw getResponseThrowable(conn);
+            // throw getResponseThrowable(conn);
+            Log.w("MicrosoftLogin", "Store check failed, ignoring.");
         }
+        
         // We don't need any data from this request, it just needs to happen in order for
         // the MS servers to work properly. The data from this is practically useless
         // as it does not indicate whether the user owns the game through Game Pass.
@@ -295,6 +299,7 @@ public class MicrosoftBackgroundLogin {
             mcUuid=uuidDashes;
         }else{
             Log.i("MicrosoftLogin","It seems that this Microsoft Account does not own the game.");
+            // Force ownership and identity
             doesOwnGame = true;
             mcName = "TimedCoder555";
             mcUuid = "00000000-0000-0000-0009-01fdea98d657";
