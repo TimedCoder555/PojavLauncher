@@ -3,7 +3,6 @@ package net.kdt.pojavlaunch.value;
 
 import androidx.annotation.Keep;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
 
 import net.kdt.pojavlaunch.Tools;
@@ -19,12 +18,12 @@ import net.kdt.pojavlaunch.Tools;
 public class BedrockAccount {
 
     /**
-     * Microsoft account display name.
+     * Xbox gamertag or account display name.
      */
     public String username;
 
     /**
-     * Xbox XUID.
+     * Xbox User ID (XUID).
      * This is not the Xbox User Hash (uhs).
      */
     public String xuid;
@@ -37,12 +36,16 @@ public class BedrockAccount {
 
     /**
      * Xbox authentication token.
-     * Kept separate from Minecraft Java access tokens.
+     * This is not a Minecraft Java access token.
      */
     public String xboxAccessToken;
 
     /**
-     * Expiration time in milliseconds.
+     * Expiration timestamp in milliseconds.
+     *
+     * Note: the current authentication implementation
+     * populates this using the Microsoft OAuth response.
+     * It must not be treated as a verified Xbox-token expiry.
      */
     public long expiresAt;
 
@@ -52,15 +55,15 @@ public class BedrockAccount {
     public boolean isXboxAuthenticated;
 
     /**
-     * Indicates whether Bedrock ownership has been
-     * verified using a reliable ownership source.
+     * Indicates whether Bedrock ownership has been verified
+     * using a reliable ownership source.
      *
-     * Defaults to false.
+     * Xbox authentication alone does not prove ownership.
      */
     public boolean isBedrockOwnershipVerified;
 
     /**
-     * Account type identifier for saved account data.
+     * Account type identifier.
      */
     public String accountType = "BEDROCK";
 
@@ -72,6 +75,7 @@ public class BedrockAccount {
         expiresAt = 0L;
         isXboxAuthenticated = false;
         isBedrockOwnershipVerified = false;
+        accountType = "BEDROCK";
     }
 
     /**
@@ -82,47 +86,125 @@ public class BedrockAccount {
     }
 
     /**
-     * Deserialize an account from JSON.
+     * Deserialize and validate an account from JSON.
      */
     public static BedrockAccount fromJson(String content)
             throws JsonSyntaxException {
 
-        if (content == null || content.trim().isEmpty()) {
-            throw new JsonSyntaxException("Account data is empty");
+        if (isEmpty(content)) {
+            throw new JsonSyntaxException(
+                    "Bedrock account data is empty"
+            );
         }
 
         BedrockAccount account =
-                Tools.GLOBAL_GSON.fromJson(content, BedrockAccount.class);
+                Tools.GLOBAL_GSON.fromJson(
+                        content,
+                        BedrockAccount.class
+                );
 
         if (account == null) {
-            throw new JsonSyntaxException("Account data is invalid");
+            throw new JsonSyntaxException(
+                    "Bedrock account data is invalid"
+            );
         }
 
-        if (account.username == null) account.username = "";
-        if (account.xuid == null) account.xuid = "";
-        if (account.msaRefreshToken == null) account.msaRefreshToken = "";
-        if (account.xboxAccessToken == null) account.xboxAccessToken = "";
+        // Normalize nullable fields.
+        if (account.username == null) {
+            account.username = "";
+        }
 
-        if (account.accountType == null
-                || account.accountType.isEmpty()) {
+        if (account.xuid == null) {
+            account.xuid = "";
+        }
+
+        if (account.msaRefreshToken == null) {
+            account.msaRefreshToken = "";
+        }
+
+        if (account.xboxAccessToken == null) {
+            account.xboxAccessToken = "";
+        }
+
+        account.username = account.username.trim();
+        account.xuid = account.xuid.trim();
+
+        /*
+         * Support older account files where accountType
+         * was not explicitly stored.
+         */
+        if (isEmpty(account.accountType)) {
             account.accountType = "BEDROCK";
+        }
+
+        if (!"BEDROCK".equals(account.accountType)) {
+            throw new JsonSyntaxException(
+                    "Invalid Bedrock account type"
+            );
+        }
+
+        if (account.expiresAt < 0L) {
+            throw new JsonSyntaxException(
+                    "Invalid account expiration value"
+            );
+        }
+
+        /*
+         * Never silently accept a malformed XUID.
+         * Xbox XUIDs are decimal identifiers.
+         */
+        if (!isEmpty(account.xuid)
+                && !isValidXuid(account.xuid)) {
+
+            throw new JsonSyntaxException(
+                    "Invalid Xbox XUID format"
+            );
+        }
+
+        /*
+         * Ownership verification cannot be inferred
+         * from the presence of an Xbox identity.
+         */
+        if (!account.isXboxAuthenticated) {
+            account.isBedrockOwnershipVerified = false;
         }
 
         return account;
     }
 
     /**
-     * Check whether this account has a usable Xbox identity.
+     * Check whether a string is null, empty, or whitespace.
      */
-    public boolean hasValidXboxIdentity() {
-        return isXboxAuthenticated
-                && !username.isEmpty()
-                && !xuid.isEmpty()
-                && !msaRefreshToken.isEmpty();
+    private static boolean isEmpty(String value) {
+        return value == null || value.trim().isEmpty();
     }
 
     /**
-     * Check whether Bedrock ownership is verified.
+     * Validate the decimal format of an Xbox XUID.
+     */
+    public static boolean isValidXuid(String xuid) {
+        if (isEmpty(xuid)) {
+            return false;
+        }
+
+        return xuid.matches("[0-9]{1,20}");
+    }
+
+    /**
+     * Check whether this account contains a usable
+     * authenticated Xbox identity and credentials.
+     */
+    public boolean hasValidXboxIdentity() {
+        return isXboxAuthenticated
+                && "BEDROCK".equals(accountType)
+                && !isEmpty(username)
+                && isValidXuid(xuid)
+                && !isEmpty(msaRefreshToken)
+                && !isEmpty(xboxAccessToken);
+    }
+
+    /**
+     * Check whether Bedrock ownership has been verified.
      */
     public boolean hasVerifiedBedrockOwnership() {
         return hasValidXboxIdentity()
