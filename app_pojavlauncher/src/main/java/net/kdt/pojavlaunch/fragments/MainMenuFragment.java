@@ -1,8 +1,12 @@
+
 package net.kdt.pojavlaunch.fragments;
 
 import static net.kdt.pojavlaunch.Tools.openPath;
 import static net.kdt.pojavlaunch.Tools.shareLog;
 
+import android.content.ClipboardManager;
+import android.content.ClipData;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
@@ -26,14 +30,20 @@ import net.kdt.pojavlaunch.progresskeeper.ProgressKeeper;
 import net.kdt.pojavlaunch.value.launcherprofiles.LauncherProfiles;
 import net.kdt.pojavlaunch.value.launcherprofiles.MinecraftProfile;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 public class MainMenuFragment extends Fragment {
     public static final String TAG = "MainMenuFragment";
 
+    private static final int MAX_LOG_COPY_SIZE = 2 * 1024 * 1024;
+
     private mcVersionSpinner mVersionSpinner;
 
-    public MainMenuFragment(){
+    public MainMenuFragment() {
         super(R.layout.fragment_launcher);
     }
 
@@ -55,19 +65,27 @@ public class MainMenuFragment extends Fragment {
         mDiscordButton.setOnClickListener(v -> Tools.openURL(requireActivity(), getString(R.string.discord_invite)));
         mCustomControlButton.setOnClickListener(v -> startActivity(new Intent(requireContext(), CustomControlsActivity.class)));
         mInstallJarButton.setOnClickListener(v -> runInstallerWithConfirmation(false));
-        mInstallJarButton.setOnLongClickListener(v->{
+        mInstallJarButton.setOnLongClickListener(v -> {
             runInstallerWithConfirmation(true);
             return true;
         });
+
         mEditProfileButton.setOnClickListener(v -> mVersionSpinner.openProfileEditor(requireActivity()));
 
         mPlayButton.setOnClickListener(v -> ExtraCore.setValue(ExtraConstants.LAUNCH_GAME, true));
 
-        mShareLogsButton.setOnClickListener((v) -> shareLog(requireContext()));
+        // Normal tap: keep the original share behavior.
+        mShareLogsButton.setOnClickListener(v -> shareLog(requireContext()));
 
-        mOpenDirectoryButton.setOnClickListener((v)-> {
-            Tools.switchDemo(Tools.isDemoProfile(v.getContext())); // avoid switching accounts being able to access
-            if(Tools.isDemoProfile(v.getContext())){
+        // Long press: copy latestlog.txt to the clipboard.
+        mShareLogsButton.setOnLongClickListener(v -> {
+            copyLogToClipboard();
+            return true;
+        });
+
+        mOpenDirectoryButton.setOnClickListener(v -> {
+            Tools.switchDemo(Tools.isDemoProfile(v.getContext()));
+            if (Tools.isDemoProfile(v.getContext())) {
                 Toast.makeText(v.getContext(), R.string.toast_not_available_demo, Toast.LENGTH_LONG).show();
                 return;
             }
@@ -84,18 +102,88 @@ public class MainMenuFragment extends Fragment {
                 )
         );
 
-        mNewsButton.setOnLongClickListener((v)->{
+        mNewsButton.setOnLongClickListener(v -> {
             Tools.swapFragment(requireActivity(), GamepadMapperFragment.class, GamepadMapperFragment.TAG, null);
             return true;
         });
     }
 
+    private void copyLogToClipboard() {
+        File logFile = new File(Tools.DIR_GAME_HOME, "latestlog.txt");
+
+        if (!logFile.isFile()) {
+            Toast.makeText(requireContext(), "Log file not found.", Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        try (FileInputStream input = new FileInputStream(logFile);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+
+            byte[] buffer = new byte[8192];
+            int total = 0;
+            int count;
+
+            while (total < MAX_LOG_COPY_SIZE
+                    && (count = input.read(
+                            buffer,
+                            0,
+                            Math.min(buffer.length, MAX_LOG_COPY_SIZE - total)
+                    )) != -1) {
+
+                output.write(buffer, 0, count);
+                total += count;
+            }
+
+            String logText = new String(
+                    output.toByteArray(),
+                    StandardCharsets.UTF_8
+            );
+
+            ClipboardManager clipboard = (ClipboardManager)
+                    requireContext().getSystemService(Context.CLIPBOARD_SERVICE);
+
+            if (clipboard == null) {
+                Toast.makeText(requireContext(), "Clipboard unavailable.", Toast.LENGTH_LONG).show();
+                return;
+            }
+
+            clipboard.setPrimaryClip(
+                    ClipData.newPlainText("PojavLauncher latest log", logText)
+            );
+
+            String message = logFile.length() > MAX_LOG_COPY_SIZE
+                    ? "Latest log copied (first 2 MB)."
+                    : "Latest log copied to clipboard!";
+
+            Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show();
+
+        } catch (IOException exception) {
+            Toast.makeText(
+                    requireContext(),
+                    "Could not read the log file: " + exception.getMessage(),
+                    Toast.LENGTH_LONG
+            ).show();
+        }
+    }
+
     private File getCurrentProfileDirectory() {
-        String currentProfile = LauncherPreferences.DEFAULT_PREF.getString(LauncherPreferences.PREF_KEY_CURRENT_PROFILE, null);
-        if(!Tools.isValidString(currentProfile)) return new File(Tools.DIR_GAME_NEW);
+        String currentProfile = LauncherPreferences.DEFAULT_PREF.getString(
+                LauncherPreferences.PREF_KEY_CURRENT_PROFILE,
+                null
+        );
+
+        if (!Tools.isValidString(currentProfile)) {
+            return new File(Tools.DIR_GAME_NEW);
+        }
+
         LauncherProfiles.load();
-        MinecraftProfile profileObject = LauncherProfiles.mainProfileJson.profiles.get(currentProfile);
-        if(profileObject == null) return new File(Tools.DIR_GAME_NEW);
+        MinecraftProfile profileObject =
+                LauncherProfiles.mainProfileJson.profiles.get(currentProfile);
+
+        if (profileObject == null) {
+            return new File(Tools.DIR_GAME_NEW);
+        }
+
         return Tools.getGameDirPath(profileObject);
     }
 
@@ -106,15 +194,23 @@ public class MainMenuFragment extends Fragment {
     }
 
     private void runInstallerWithConfirmation(boolean isCustomArgs) {
-        // avoid using custom installers to install a version
-        if(Tools.isLocalProfile(requireContext()) || Tools.isDemoProfile(requireContext())){
-            Toast.makeText(requireContext(), R.string.toast_not_available_demo, Toast.LENGTH_LONG).show();
+        if (Tools.isLocalProfile(requireContext()) || Tools.isDemoProfile(requireContext())) {
+            Toast.makeText(
+                    requireContext(),
+                    R.string.toast_not_available_demo,
+                    Toast.LENGTH_LONG
+            ).show();
             return;
         }
 
-        if (ProgressKeeper.getTaskCount() == 0)
+        if (ProgressKeeper.getTaskCount() == 0) {
             Tools.installMod(requireActivity(), isCustomArgs);
-        else
-            Toast.makeText(requireContext(), R.string.tasks_ongoing, Toast.LENGTH_LONG).show();
+        } else {
+            Toast.makeText(
+                    requireContext(),
+                    R.string.tasks_ongoing,
+                    Toast.LENGTH_LONG
+            ).show();
+        }
     }
 }
