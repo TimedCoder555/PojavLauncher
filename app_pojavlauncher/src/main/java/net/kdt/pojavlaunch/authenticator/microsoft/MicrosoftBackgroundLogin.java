@@ -1,4 +1,3 @@
-
 package net.kdt.pojavlaunch.authenticator.microsoft;
 
 import static net.kdt.pojavlaunch.PojavApplication.sExecutorService;
@@ -308,6 +307,109 @@ public class MicrosoftBackgroundLogin {
             } catch (Exception exception) {
 
                 Log.e(TAG, "Bedrock account authentication failed");
+
+                if (errorListener != null) {
+                    Tools.runOnUiThread(
+                            () -> errorListener.onLoginError(exception)
+                    );
+                }
+
+            } finally {
+
+                ProgressLayout.clearProgress(
+                        ProgressLayout.AUTHENTICATE_MICROSOFT
+                );
+            }
+        });
+    }
+
+    /**
+     * Refreshes an already-saved Bedrock/Xbox account.
+     *
+     * The refreshed XUID must match the saved XUID.
+     * A different identity is rejected without overwriting the account.
+     */
+    public void performBedrockRefresh(
+            @NonNull final BedrockAccount existingAccount,
+            @Nullable final ProgressListener progressListener,
+            @Nullable final BedrockDoneListener doneListener,
+            @Nullable final ErrorListener errorListener
+    ) {
+
+        sExecutorService.execute(() -> {
+
+            try {
+
+                if (!existingAccount.hasValidXboxIdentity()) {
+                    throw new IOException(
+                            "The saved Xbox account is incomplete and cannot be refreshed."
+                    );
+                }
+
+                if (existingAccount.msaRefreshToken == null
+                        || existingAccount.msaRefreshToken.trim().isEmpty()) {
+                    throw new IOException(
+                            "The saved account has no Microsoft refresh token."
+                    );
+                }
+
+                notifyProgress(progressListener, 1);
+
+                String microsoftAccessToken =
+                        acquireAccessToken(true, existingAccount.msaRefreshToken);
+
+                notifyProgress(progressListener, 2);
+
+                xboxAccessToken = acquireXBLToken(microsoftAccessToken);
+
+                notifyProgress(progressListener, 3);
+
+                String[] xsts = acquireXsts(xboxAccessToken);
+
+                notifyProgress(progressListener, 4);
+
+                String refreshedXuid = xsts[2];
+
+                if (refreshedXuid == null
+                        || !existingAccount.xuid.equals(refreshedXuid)) {
+                    throw new IOException(
+                            "The refreshed Xbox identity does not match the saved account. The account was not changed."
+                    );
+                }
+
+                BedrockAccount refreshedAccount = new BedrockAccount();
+
+                refreshedAccount.username =
+                        xsts[3] == null || xsts[3].trim().isEmpty()
+                                ? existingAccount.username
+                                : xsts[3];
+
+                refreshedAccount.xuid = existingAccount.xuid;
+                refreshedAccount.msaRefreshToken = msRefreshToken;
+                refreshedAccount.xboxAccessToken = xboxAccessToken;
+                refreshedAccount.expiresAt = expiresAt;
+                refreshedAccount.xboxExpiresAt = xboxExpiresAt;
+                refreshedAccount.isXboxAuthenticated = true;
+
+                // Refreshing tokens does not prove Bedrock ownership.
+                refreshedAccount.isBedrockOwnershipVerified =
+                        existingAccount.isBedrockOwnershipVerified;
+
+                refreshedAccount.accountType = "BEDROCK";
+
+                notifyProgress(progressListener, 5);
+
+                BedrockAccountStore.save(refreshedAccount);
+
+                if (doneListener != null) {
+                    Tools.runOnUiThread(
+                            () -> doneListener.onBedrockLoginDone(refreshedAccount)
+                    );
+                }
+
+            } catch (Exception exception) {
+
+                Log.e(TAG, "Bedrock account refresh failed");
 
                 if (errorListener != null) {
                     Tools.runOnUiThread(
