@@ -32,8 +32,13 @@ import java.net.ProtocolException;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.text.ParsePosition;
+import java.text.SimpleDateFormat;
 import java.util.Collections;
+import java.util.Date;
+import java.util.Locale;
 import java.util.Map;
+import java.util.TimeZone;
 
 /**
  * Handles Microsoft authentication for Java and Bedrock account types.
@@ -96,10 +101,13 @@ public class MicrosoftBackgroundLogin {
     private String xboxGamertag;
 
     /**
+     * Xbox access-token expiry in milliseconds.
+     * Zero means Xbox did not provide a usable expiry value.
+     */
+    private long xboxExpiresAt;
+
+    /**
      * Callback for a successfully authenticated Bedrock account.
-     *
-     * This is separate from DoneListener because DoneListener
-     * returns a MinecraftAccount.
      */
     public interface BedrockDoneListener {
         void onBedrockLoginDone(@NonNull BedrockAccount account);
@@ -115,8 +123,7 @@ public class MicrosoftBackgroundLogin {
 
     /**
      * Original Java Edition login method.
-     *
-     * Existing callers can continue using this method.
+     * Its account creation and storage behavior remain unchanged.
      */
     public void performLogin(
             @Nullable final ProgressListener progressListener,
@@ -153,14 +160,6 @@ public class MicrosoftBackgroundLogin {
                 fetchOwnedItems(minecraftToken);
 
                 checkMcProfile(minecraftToken);
-
-                /*
-                 * Keep Java accounts in their original storage.
-                 *
-                 * xsts[0] = Xbox User Hash (uhs)
-                 * xsts[1] = XSTS token
-                 * xsts[2] = Xbox XUID
-                 */
 
                 MinecraftAccount account =
                         MinecraftAccount.load(mcName);
@@ -213,13 +212,8 @@ public class MicrosoftBackgroundLogin {
     /**
      * Separate Bedrock/Xbox account login method.
      *
-     * This method does not:
-     * - Create a MinecraftAccount.
-     * - Request a Minecraft Java access token.
-     * - Request a Java profile.
-     * - Save anything in the Java account directory.
-     *
-     * It saves the authenticated Xbox identity separately.
+     * This method does not create a MinecraftAccount,
+     * request a Java access token, or request a Java profile.
      */
     public void performBedrockLogin(
             @Nullable final ProgressListener progressListener,
@@ -250,7 +244,6 @@ public class MicrosoftBackgroundLogin {
 
                 /*
                  * XSTS values:
-                 *
                  * [0] Xbox User Hash (uhs)
                  * [1] XSTS token
                  * [2] Xbox XUID
@@ -275,11 +268,6 @@ public class MicrosoftBackgroundLogin {
                     );
                 }
 
-                /*
-                 * Do not request a Minecraft Java profile here.
-                 * An Xbox account is not automatically a Java profile.
-                 */
-
                 BedrockAccount account = new BedrockAccount();
 
                 account.username =
@@ -288,12 +276,14 @@ public class MicrosoftBackgroundLogin {
                                 : xboxGamertag;
 
                 account.xuid = xboxXuid;
-
                 account.msaRefreshToken = msRefreshToken;
-
                 account.xboxAccessToken = xboxAccessToken;
 
+                // Microsoft OAuth expiry.
                 account.expiresAt = expiresAt;
+
+                // Xbox access-token expiry from Xbox's NotAfter field.
+                account.xboxExpiresAt = xboxExpiresAt;
 
                 account.isXboxAuthenticated = true;
 
@@ -301,7 +291,6 @@ public class MicrosoftBackgroundLogin {
                  * Xbox authentication does not prove Bedrock ownership.
                  * Keep this false until a reliable ownership check exists.
                  */
-
                 account.isBedrockOwnershipVerified = false;
 
                 account.accountType = "BEDROCK";
@@ -311,7 +300,6 @@ public class MicrosoftBackgroundLogin {
                 BedrockAccountStore.save(account);
 
                 if (doneListener != null) {
-
                     Tools.runOnUiThread(
                             () -> doneListener.onBedrockLoginDone(account)
                     );
@@ -400,7 +388,6 @@ public class MicrosoftBackgroundLogin {
                                 + expiresIn * 1000L;
 
                 return response.getString("access_token");
-
             }
 
             throw getResponseThrowable(conn);
@@ -412,6 +399,9 @@ public class MicrosoftBackgroundLogin {
 
     /**
      * Performs Xbox Live authentication.
+     *
+     * The Java login path still receives the same token string.
+     * We additionally capture NotAfter when Xbox supplies it.
      */
     private String acquireXBLToken(
             String accessToken
@@ -452,6 +442,13 @@ public class MicrosoftBackgroundLogin {
                 JSONObject response =
                         new JSONObject(Tools.read(conn.getInputStream()));
 
+                /*
+                 * NotAfter is an ISO-8601 UTC timestamp.
+                 * If absent or malformed, expiry remains zero.
+                 */
+                xboxExpiresAt =
+                        parseXboxExpiry(response.optString("NotAfter", null));
+
                 return response.getString("Token");
             }
 
@@ -459,6 +456,92 @@ public class MicrosoftBackgroundLogin {
 
         } finally {
             conn.disconnect();
+        }
+    }
+
+    /**
+     * Parses Xbox's NotAfter timestamp into Unix milliseconds.
+     *
+     * Supports timestamps with no fractional seconds or with
+     * fractional seconds of varying lengths, ending in Z.
+     *
+     * Returns zero for missing, unsupported, or invalid values.
+     */
+    private static long parseXboxExpiry(
+            @Nullable String notAfter
+    ) {
+
+        if (notAfter == null || notAfter.trim().isEmpty()) {
+            return 0L;
+        }
+
+        try {
+
+            String value = notAfter.trim();
+
+            if (!value.endsWith("Z")) {
+                return 0L;
+            }
+
+            int dotIndex = value.indexOf('.');
+            int zIndex = value.length() - 1;
+
+            if (dotIndex < 0) {
+
+                value = value.substring(0, zIndex)
+                        + ".000Z";
+
+            } else {
+
+                String fraction =
+                        value.substring(dotIndex + 1, zIndex);
+
+                if (fraction.isEmpty()) {
+                    return 0L;
+                }
+
+                for (int i = 0; i < fraction.length(); i++) {
+                    if (!Character.isDigit(fraction.charAt(i))) {
+                        return 0L;
+                    }
+                }
+
+                // SimpleDateFormat accepts milliseconds (3 digits).
+                if (fraction.length() > 3) {
+                    fraction = fraction.substring(0, 3);
+                } else {
+                    while (fraction.length() < 3) {
+                        fraction += "0";
+                    }
+                }
+
+                value = value.substring(0, dotIndex + 1)
+                        + fraction
+                        + "Z";
+            }
+
+            SimpleDateFormat format =
+                    new SimpleDateFormat(
+                            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                            Locale.US
+                    );
+
+            format.setLenient(false);
+            format.setTimeZone(TimeZone.getTimeZone("UTC"));
+
+            ParsePosition position = new ParsePosition(0);
+            Date parsed = format.parse(value, position);
+
+            if (parsed == null || position.getIndex() != value.length()) {
+                return 0L;
+            }
+
+            long timestamp = parsed.getTime();
+
+            return timestamp > 0L ? timestamp : 0L;
+
+        } catch (Exception exception) {
+            return 0L;
         }
     }
 
@@ -530,11 +613,6 @@ public class MicrosoftBackgroundLogin {
                 String xstsToken =
                         response.getString("Token");
 
-                /*
-                 * These claims can vary by response.
-                 * Never treat uhs as the XUID.
-                 */
-
                 String xuid =
                         userClaims.optString("xid", "");
 
@@ -591,8 +669,7 @@ public class MicrosoftBackgroundLogin {
 
     /**
      * Exchanges Xbox XSTS credentials for a Minecraft Java token.
-     *
-     * Used only by the original Java Edition login flow.
+     * Used only by the Java Edition login flow.
      */
     private String acquireMinecraftToken(
             String xblUhs,
@@ -683,8 +760,7 @@ public class MicrosoftBackgroundLogin {
 
     /**
      * Checks the Minecraft Java profile.
-     *
-     * This method is used only by Java Edition login.
+     * Used only by Java Edition login.
      */
     private void checkMcProfile(
             String mcAccessToken
@@ -730,11 +806,6 @@ public class MicrosoftBackgroundLogin {
                 mcUuid = uuidDashes;
 
             } else {
-
-                /*
-                 * Preserve the original Java login fallback.
-                 * This does not create a valid Java profile.
-                 */
 
                 doesOwnGame = false;
 
