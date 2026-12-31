@@ -1,4 +1,3 @@
-
 package net.kdt.pojavlaunch.value;
 
 import android.app.Application;
@@ -279,7 +278,7 @@ public final class BedrockAccountCrypto {
      * Loads the Android Keystore.
      */
     private static KeyStore loadKeyStore()
-            throws GeneralSecurityException {
+            throws GeneralSecurityException, IOException {
 
         KeyStore keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER);
         keyStore.load(null);
