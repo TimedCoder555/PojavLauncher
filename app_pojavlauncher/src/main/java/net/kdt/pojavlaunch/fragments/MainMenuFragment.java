@@ -1,8 +1,6 @@
-
 package net.kdt.pojavlaunch.fragments;
 
 import static net.kdt.pojavlaunch.Tools.openPath;
-import static net.kdt.pojavlaunch.Tools.shareLog;
 
 import android.content.ClipboardManager;
 import android.content.ClipData;
@@ -23,6 +21,7 @@ import com.kdt.mcgui.mcVersionSpinner;
 import net.kdt.pojavlaunch.CustomControlsActivity;
 import net.kdt.pojavlaunch.R;
 import net.kdt.pojavlaunch.Tools;
+import net.kdt.pojavlaunch.authenticator.microsoft.BedrockAuthLogger;
 import net.kdt.pojavlaunch.extra.ExtraConstants;
 import net.kdt.pojavlaunch.extra.ExtraCore;
 import net.kdt.pojavlaunch.prefs.LauncherPreferences;
@@ -71,13 +70,24 @@ public class MainMenuFragment extends Fragment {
         });
 
         mEditProfileButton.setOnClickListener(v -> mVersionSpinner.openProfileEditor(requireActivity()));
-
         mPlayButton.setOnClickListener(v -> ExtraCore.setValue(ExtraConstants.LAUNCH_GAME, true));
 
-        // Normal tap: keep the original share behavior.
-        mShareLogsButton.setOnClickListener(v -> shareLog(requireContext()));
+        // Tap: share the Bedrock diagnostic log when available.
+        mShareLogsButton.setOnClickListener(v -> {
+            File bedrockLog = BedrockAuthLogger.getLogFile();
+            if (bedrockLog.isFile()) {
+                openPath(requireContext(), bedrockLog, true);
+            } else {
+                File gameLog = new File(Tools.DIR_GAME_HOME, "latestlog.txt");
+                if (gameLog.isFile()) {
+                    openPath(requireContext(), gameLog, true);
+                } else {
+                    Toast.makeText(requireContext(), "No log file exists yet. Try Bedrock login first.", Toast.LENGTH_LONG).show();
+                }
+            }
+        });
 
-        // Long press: copy latestlog.txt to the clipboard.
+        // Long press: copy the Bedrock diagnostic log to clipboard.
         mShareLogsButton.setOnLongClickListener(v -> {
             copyLogToClipboard();
             return true;
@@ -89,7 +99,6 @@ public class MainMenuFragment extends Fragment {
                 Toast.makeText(v.getContext(), R.string.toast_not_available_demo, Toast.LENGTH_LONG).show();
                 return;
             }
-
             openPath(v.getContext(), getCurrentProfileDirectory(), false);
         });
 
@@ -109,10 +118,10 @@ public class MainMenuFragment extends Fragment {
     }
 
     private void copyLogToClipboard() {
-        File logFile = new File(Tools.DIR_GAME_HOME, "latestlog.txt");
+        File logFile = BedrockAuthLogger.getLogFile();
 
         if (!logFile.isFile()) {
-            Toast.makeText(requireContext(), "Log file not found.", Toast.LENGTH_LONG).show();
+            Toast.makeText(requireContext(), "No Bedrock diagnostic log yet. Try Bedrock login first.", Toast.LENGTH_LONG).show();
             return;
         }
 
@@ -129,15 +138,11 @@ public class MainMenuFragment extends Fragment {
                             0,
                             Math.min(buffer.length, MAX_LOG_COPY_SIZE - total)
                     )) != -1) {
-
                 output.write(buffer, 0, count);
                 total += count;
             }
 
-            String logText = new String(
-                    output.toByteArray(),
-                    StandardCharsets.UTF_8
-            );
+            String logText = new String(output.toByteArray(), StandardCharsets.UTF_8);
 
             ClipboardManager clipboard = (ClipboardManager)
                     requireContext().getSystemService(Context.CLIPBOARD_SERVICE);
@@ -148,21 +153,17 @@ public class MainMenuFragment extends Fragment {
             }
 
             clipboard.setPrimaryClip(
-                    ClipData.newPlainText("PojavLauncher latest log", logText)
+                    ClipData.newPlainText("PojavLauncher Bedrock authentication log", logText)
             );
 
             String message = logFile.length() > MAX_LOG_COPY_SIZE
-                    ? "Latest log copied (first 2 MB)."
-                    : "Latest log copied to clipboard!";
+                    ? "Bedrock log copied (first 2 MB)."
+                    : "Bedrock log copied! Paste it into ChatGPT.";
 
             Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show();
 
         } catch (IOException exception) {
-            Toast.makeText(
-                    requireContext(),
-                    "Could not read the log file: " + exception.getMessage(),
-                    Toast.LENGTH_LONG
-            ).show();
+            Toast.makeText(requireContext(), "Could not read Bedrock log.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -195,22 +196,14 @@ public class MainMenuFragment extends Fragment {
 
     private void runInstallerWithConfirmation(boolean isCustomArgs) {
         if (Tools.isLocalProfile(requireContext()) || Tools.isDemoProfile(requireContext())) {
-            Toast.makeText(
-                    requireContext(),
-                    R.string.toast_not_available_demo,
-                    Toast.LENGTH_LONG
-            ).show();
+            Toast.makeText(requireContext(), R.string.toast_not_available_demo, Toast.LENGTH_LONG).show();
             return;
         }
 
         if (ProgressKeeper.getTaskCount() == 0) {
             Tools.installMod(requireActivity(), isCustomArgs);
         } else {
-            Toast.makeText(
-                    requireContext(),
-                    R.string.tasks_ongoing,
-                    Toast.LENGTH_LONG
-            ).show();
+            Toast.makeText(requireContext(), R.string.tasks_ongoing, Toast.LENGTH_LONG).show();
         }
     }
 }
