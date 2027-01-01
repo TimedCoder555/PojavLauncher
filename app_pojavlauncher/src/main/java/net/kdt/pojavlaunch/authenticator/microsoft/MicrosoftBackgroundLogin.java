@@ -1,4 +1,3 @@
-
 package net.kdt.pojavlaunch.authenticator.microsoft;
 
 import static net.kdt.pojavlaunch.PojavApplication.sExecutorService;
@@ -240,20 +239,19 @@ public class MicrosoftBackgroundLogin {
                 xboxXuid = xsts[2];
                 xboxGamertag = xsts[3];
 
-                currentStage = "Validate Xbox identity";
+                currentStage = "Validate Xbox XUID";
                 BedrockAuthLogger.step(currentStage);
 
                 if (xboxXuid == null || xboxXuid.trim().isEmpty()) {
-                    throw new IOException(
-                            "Xbox XUID was unavailable."
-                    );
+                    throw new IOException("Xbox XUID is missing.");
                 }
+
+                currentStage = "Validate Microsoft refresh token";
+                BedrockAuthLogger.step(currentStage);
 
                 if (msRefreshToken == null
                         || msRefreshToken.trim().isEmpty()) {
-                    throw new IOException(
-                            "Microsoft refresh token was unavailable."
-                    );
+                    throw new IOException("Microsoft refresh token is missing.");
                 }
 
                 BedrockAccount account = new BedrockAccount();
