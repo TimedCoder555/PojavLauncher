@@ -1,3 +1,4 @@
+
 package net.kdt.pojavlaunch.authenticator.microsoft;
 
 import static net.kdt.pojavlaunch.PojavApplication.sExecutorService;
@@ -60,6 +61,20 @@ public class MicrosoftBackgroundLogin {
 
     private static final String mcStoreUrl =
             "https://api.minecraftservices.com/entitlements/mcstore";
+
+    /*
+     * Java Edition relying party.
+     * Keep this unchanged for the existing Java login flow.
+     */
+    private static final String JAVA_XSTS_RELYING_PARTY =
+            "rp://api.minecraftservices.com/";
+
+    /*
+     * Xbox identity relying party.
+     * Used separately by the Bedrock account flow.
+     */
+    private static final String XBOX_IDENTITY_RELYING_PARTY =
+            "https://xboxlive.com";
 
     private final boolean mIsRefresh;
     private final String mAuthCode;
@@ -129,6 +144,10 @@ public class MicrosoftBackgroundLogin {
 
                 notifyProgress(progressListener, 3);
 
+                /*
+                 * Java Edition continues using the Minecraft
+                 * Services relying party.
+                 */
                 String[] xsts =
                         acquireXsts(xboxLiveToken);
 
@@ -192,7 +211,7 @@ public class MicrosoftBackgroundLogin {
     }
 
     // ---------------------------------------------------------
-    // BEDROCK LOGIN WITH DIAGNOSTICS
+    // BEDROCK LOGIN
     // ---------------------------------------------------------
 
     public void performBedrockLogin(
@@ -227,11 +246,18 @@ public class MicrosoftBackgroundLogin {
 
                 notifyProgress(progressListener, 3);
 
-                currentStage = "Xbox XSTS authentication";
+                /*
+                 * Request Xbox identity claims separately.
+                 * This is NOT the Minecraft Services XSTS token.
+                 */
+                currentStage = "Xbox identity XSTS authentication";
                 BedrockAuthLogger.step(currentStage);
 
                 String[] xsts =
-                        acquireXsts(xboxAccessToken);
+                        acquireXsts(
+                                xboxAccessToken,
+                                XBOX_IDENTITY_RELYING_PARTY
+                        );
 
                 notifyProgress(progressListener, 4);
 
@@ -243,7 +269,9 @@ public class MicrosoftBackgroundLogin {
                 BedrockAuthLogger.step(currentStage);
 
                 if (xboxXuid == null || xboxXuid.trim().isEmpty()) {
-                    throw new IOException("Xbox XUID is missing.");
+                    throw new IOException(
+                            "Xbox XUID is missing."
+                    );
                 }
 
                 currentStage = "Validate Microsoft refresh token";
@@ -251,13 +279,15 @@ public class MicrosoftBackgroundLogin {
 
                 if (msRefreshToken == null
                         || msRefreshToken.trim().isEmpty()) {
-                    throw new IOException("Microsoft refresh token is missing.");
+                    throw new IOException(
+                            "Microsoft refresh token is missing."
+                    );
                 }
 
                 BedrockAccount account = new BedrockAccount();
 
                 account.username =
-                        xboxGamertag == null || xboxGamertag.isEmpty()
+                        xboxGamertag == null || xboxGamertag.trim().isEmpty()
                                 ? "Xbox User"
                                 : xboxGamertag;
 
@@ -269,7 +299,10 @@ public class MicrosoftBackgroundLogin {
 
                 account.isXboxAuthenticated = true;
 
-                // Xbox authentication does not prove Bedrock ownership.
+                /*
+                 * Xbox authentication does not prove
+                 * Minecraft Bedrock ownership.
+                 */
                 account.isBedrockOwnershipVerified = false;
 
                 account.accountType = "BEDROCK";
@@ -311,7 +344,7 @@ public class MicrosoftBackgroundLogin {
     }
 
     // ---------------------------------------------------------
-    // BEDROCK TOKEN REFRESH WITH DIAGNOSTICS
+    // BEDROCK TOKEN REFRESH
     // ---------------------------------------------------------
 
     public void performBedrockRefresh(
@@ -351,21 +384,29 @@ public class MicrosoftBackgroundLogin {
                 BedrockAuthLogger.step(currentStage);
 
                 String microsoftAccessToken =
-                        acquireAccessToken(true, existingAccount.msaRefreshToken);
+                        acquireAccessToken(
+                                true,
+                                existingAccount.msaRefreshToken
+                        );
 
                 notifyProgress(progressListener, 2);
 
                 currentStage = "Refresh Xbox Live token";
                 BedrockAuthLogger.step(currentStage);
 
-                xboxAccessToken = acquireXBLToken(microsoftAccessToken);
+                xboxAccessToken =
+                        acquireXBLToken(microsoftAccessToken);
 
                 notifyProgress(progressListener, 3);
 
-                currentStage = "Refresh Xbox XSTS token";
+                currentStage = "Refresh Xbox identity XSTS token";
                 BedrockAuthLogger.step(currentStage);
 
-                String[] xsts = acquireXsts(xboxAccessToken);
+                String[] xsts =
+                        acquireXsts(
+                                xboxAccessToken,
+                                XBOX_IDENTITY_RELYING_PARTY
+                        );
 
                 notifyProgress(progressListener, 4);
 
@@ -375,13 +416,15 @@ public class MicrosoftBackgroundLogin {
                 String refreshedXuid = xsts[2];
 
                 if (refreshedXuid == null
+                        || refreshedXuid.trim().isEmpty()
                         || !existingAccount.xuid.equals(refreshedXuid)) {
                     throw new IOException(
                             "Refreshed Xbox identity does not match saved account."
                     );
                 }
 
-                BedrockAccount refreshedAccount = new BedrockAccount();
+                BedrockAccount refreshedAccount =
+                        new BedrockAccount();
 
                 refreshedAccount.username =
                         xsts[3] == null || xsts[3].trim().isEmpty()
@@ -393,6 +436,7 @@ public class MicrosoftBackgroundLogin {
                 refreshedAccount.xboxAccessToken = xboxAccessToken;
                 refreshedAccount.expiresAt = expiresAt;
                 refreshedAccount.xboxExpiresAt = xboxExpiresAt;
+
                 refreshedAccount.isXboxAuthenticated = true;
 
                 refreshedAccount.isBedrockOwnershipVerified =
@@ -411,7 +455,9 @@ public class MicrosoftBackgroundLogin {
 
                 if (doneListener != null) {
                     Tools.runOnUiThread(
-                            () -> doneListener.onBedrockLoginDone(refreshedAccount)
+                            () -> doneListener.onBedrockLoginDone(
+                                    refreshedAccount
+                            )
                     );
                 }
 
@@ -553,7 +599,9 @@ public class MicrosoftBackgroundLogin {
                         new JSONObject(Tools.read(conn.getInputStream()));
 
                 xboxExpiresAt =
-                        parseXboxExpiry(response.optString("NotAfter", null));
+                        parseXboxExpiry(
+                                response.optString("NotAfter", null)
+                        );
 
                 return response.getString("Token");
             }
@@ -631,7 +679,8 @@ public class MicrosoftBackgroundLogin {
             ParsePosition position = new ParsePosition(0);
             Date parsed = format.parse(value, position);
 
-            if (parsed == null || position.getIndex() != value.length()) {
+            if (parsed == null
+                    || position.getIndex() != value.length()) {
                 return 0L;
             }
 
@@ -648,8 +697,33 @@ public class MicrosoftBackgroundLogin {
     // XBOX XSTS AUTHENTICATION
     // ---------------------------------------------------------
 
+    /*
+     * Default overload:
+     * Used by Java Edition and preserves its original behavior.
+     */
     private @NonNull String[] acquireXsts(
             String xblToken
+    ) throws IOException, JSONException {
+
+        return acquireXsts(
+                xblToken,
+                JAVA_XSTS_RELYING_PARTY
+        );
+    }
+
+    /*
+     * Relying-party overload:
+     * Used by Bedrock to request Xbox identity claims.
+     *
+     * Returns:
+     * [0] Xbox User Hash (uhs)
+     * [1] XSTS token
+     * [2] Xbox User ID (xid)
+     * [3] Gamertag (gtg)
+     */
+    private @NonNull String[] acquireXsts(
+            String xblToken,
+            String relyingParty
     ) throws IOException, JSONException {
 
         URL url = new URL(xstsAuthUrl);
@@ -665,7 +739,7 @@ public class MicrosoftBackgroundLogin {
         );
 
         data.put("Properties", properties);
-        data.put("RelyingParty", "rp://api.minecraftservices.com/");
+        data.put("RelyingParty", relyingParty);
         data.put("TokenType", "JWT");
 
         String request = data.toString();
@@ -698,11 +772,17 @@ public class MicrosoftBackgroundLogin {
                 JSONArray xui =
                         displayClaims.getJSONArray("xui");
 
+                if (xui.length() == 0) {
+                    throw new IOException(
+                            "Xbox identity claims were empty."
+                    );
+                }
+
                 JSONObject userClaims =
                         xui.getJSONObject(0);
 
                 String uhs =
-                        userClaims.getString("uhs");
+                        userClaims.optString("uhs", "");
 
                 String xstsToken =
                         response.getString("Token");
