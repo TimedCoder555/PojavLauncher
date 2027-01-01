@@ -75,7 +75,7 @@ public class MicrosoftBackgroundLogin {
      * Used by the separate Bedrock/Xbox account flow.
      */
     private static final String XBOX_IDENTITY_RELYING_PARTY =
-            "https://xboxlive.com";
+             "http://xboxlive.com";
 
     private static final Map<Long, Integer> XSTS_ERRORS;
 
