@@ -1,4 +1,3 @@
-
 package net.kdt.pojavlaunch.authenticator.microsoft;
 
 import static net.kdt.pojavlaunch.PojavApplication.sExecutorService;
@@ -761,6 +760,10 @@ public class MicrosoftBackgroundLogin {
 
             int responseCode = conn.getResponseCode();
 
+            if (XBOX_IDENTITY_RELYING_PARTY.equals(relyingParty)) {
+                BedrockAuthLogger.httpStatus(responseCode);
+            }
+
             if (responseCode >= 200 && responseCode < 300) {
 
                 JSONObject response =
@@ -811,6 +814,8 @@ public class MicrosoftBackgroundLogin {
 
                 long xerr =
                         response.optLong("XErr", -1);
+
+                BedrockAuthLogger.xboxError(xerr);
 
                 Integer localeId =
                         XSTS_ERRORS.get(xerr);
