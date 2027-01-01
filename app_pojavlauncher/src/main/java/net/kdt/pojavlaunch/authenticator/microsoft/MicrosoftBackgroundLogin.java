@@ -750,6 +750,11 @@ public class MicrosoftBackgroundLogin {
 
             setCommonProperties(conn, request);
 
+            conn.setRequestProperty(
+                    "x-xbl-contract-version",
+                    "1"
+            );
+
             conn.connect();
 
             try (OutputStream output = conn.getOutputStream()) {
