@@ -1,7 +1,6 @@
+
 package com.kdt.mcgui;
 
-import net.kdt.pojavlaunch.value.BedrockAccount;
-import net.kdt.pojavlaunch.value.BedrockAccountStore;
 import android.animation.ObjectAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
@@ -30,7 +29,6 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.widget.AppCompatSpinner;
 import androidx.core.content.res.ResourcesCompat;
 
-
 import net.kdt.pojavlaunch.PojavProfile;
 import net.kdt.pojavlaunch.R;
 import net.kdt.pojavlaunch.Tools;
@@ -43,6 +41,8 @@ import net.kdt.pojavlaunch.extra.ExtraConstants;
 import net.kdt.pojavlaunch.extra.ExtraCore;
 import net.kdt.pojavlaunch.extra.ExtraListener;
 import net.kdt.pojavlaunch.value.MinecraftAccount;
+import net.kdt.pojavlaunch.value.BedrockAccount;
+import net.kdt.pojavlaunch.value.BedrockAccountStore;
 
 import java.io.File;
 import java.io.IOException;
@@ -52,361 +52,816 @@ import java.util.List;
 
 import fr.spse.extended_view.ExtendedTextView;
 
-public class mcAccountSpinner extends AppCompatSpinner implements AdapterView.OnItemSelectedListener {
+public class mcAccountSpinner extends AppCompatSpinner
+        implements AdapterView.OnItemSelectedListener {
+
+    private static final String TAG = "McAccountSpinner";
+
+    private static final String BEDROCK_SUFFIX = "  · Bedrock";
+
     public mcAccountSpinner(@NonNull Context context) {
         this(context, null);
     }
-    public mcAccountSpinner(@NonNull Context context, @Nullable AttributeSet attrs) {
+
+    public mcAccountSpinner(
+            @NonNull Context context,
+            @Nullable AttributeSet attrs
+    ) {
         super(context, attrs);
         init();
     }
 
     private final List<String> mAccountList = new ArrayList<>(2);
+
+    private final HashMap<String, BedrockAccount> mBedrockAccountMap =
+            new HashMap<>();
+
     private MinecraftAccount mSelectecAccount = null;
 
-    /* Display the head of the current profile, here just to allow bitmap recycling */
+    private BedrockAccount mSelectedBedrockAccount = null;
+
     private BitmapDrawable mHeadDrawable;
 
-    /* Current animator to for the login bar, is swapped when changing step */
     private ObjectAnimator mLoginBarAnimator;
+
     private float mLoginBarWidth = -1;
 
-    /* Paint used to display the bottom bar, to show the login progress. */
     private final Paint mLoginBarPaint = new Paint();
 
-    /* When a login is performed in the background, we need to know where we are */
-    private final static int MAX_LOGIN_STEP = 5;
+    private static final int MAX_LOGIN_STEP = 5;
+
     private int mLoginStep = 0;
 
-    /* Login listeners */
     private final ProgressListener mProgressListener = step -> {
-        // Animate the login bar, cosmetic purposes only
         mLoginStep = step;
-        if(mLoginBarAnimator != null){
+
+        if (mLoginBarAnimator != null) {
             mLoginBarAnimator.cancel();
-            mLoginBarAnimator.setFloatValues( mLoginBarWidth, (getWidth()/MAX_LOGIN_STEP * mLoginStep));
-        }else{
-            mLoginBarAnimator = ObjectAnimator.ofFloat(this, "LoginBarWidth", mLoginBarWidth, (getWidth()/MAX_LOGIN_STEP * mLoginStep));
+            mLoginBarAnimator.setFloatValues(
+                    mLoginBarWidth,
+                    getWidth() / MAX_LOGIN_STEP * mLoginStep
+            );
+        } else {
+            mLoginBarAnimator = ObjectAnimator.ofFloat(
+                    this,
+                    "LoginBarWidth",
+                    mLoginBarWidth,
+                    getWidth() / MAX_LOGIN_STEP * mLoginStep
+            );
         }
+
         mLoginBarAnimator.start();
     };
 
     private final DoneListener mDoneListener = account -> {
-        Toast.makeText(getContext(), R.string.main_login_done, Toast.LENGTH_SHORT).show();
+        Toast.makeText(
+                getContext(),
+                R.string.main_login_done,
+                Toast.LENGTH_SHORT
+        ).show();
 
-        // Check if the account being added is not one that is already existing
-        // Like login twice on the same mc account...
-        for(String mcAccountName : mAccountList){
-            if(mcAccountName.equals(account.username)) return;
+        for (String accountName : mAccountList) {
+            if (accountName.equals(account.username)) {
+                reloadAccounts(true, 0);
+                return;
+            }
         }
 
         mSelectecAccount = account;
-        invalidate();
-        mAccountList.add(account.username);
-        reloadAccounts(false, mAccountList.size() -1);
+        mSelectedBedrockAccount = null;
+
+        reloadAccounts(true, 0);
     };
 
     private final ErrorListener mErrorListener = errorMessage -> {
         mLoginBarPaint.setColor(Color.RED);
+
         Context context = getContext();
-        if(errorMessage instanceof PresentedException) {
-            PresentedException exception = (PresentedException) errorMessage;
+
+        if (errorMessage instanceof PresentedException) {
+            PresentedException exception =
+                    (PresentedException) errorMessage;
+
             Throwable cause = exception.getCause();
-            if(cause == null) {
-                Tools.dialog(context, context.getString(R.string.global_error), exception.toString(context));
-            }else {
-                Tools.showError(context, exception.toString(context), exception.getCause());
+
+            if (cause == null) {
+                Tools.dialog(
+                        context,
+                        context.getString(R.string.global_error),
+                        exception.toString(context)
+                );
+            } else {
+                Tools.showError(
+                        context,
+                        exception.toString(context),
+                        exception.getCause()
+                );
             }
-        }else {
-            Tools.showError(getContext(), errorMessage);
+        } else {
+            Tools.showError(context, errorMessage);
         }
+
         invalidate();
     };
 
-    /* Triggered when we need to do microsoft login */
-    private final ExtraListener<Uri> mMicrosoftLoginListener = (key, value) -> {
-        mLoginBarPaint.setColor(getResources().getColor(R.color.minebutton_color));
-        new MicrosoftBackgroundLogin(false, value.getQueryParameter("code")).performLogin(
-                mProgressListener, mDoneListener, mErrorListener);
+    private final ExtraListener<Uri> mMicrosoftLoginListener =
+            (key, value) -> {
+
+        mLoginBarPaint.setColor(
+                getResources().getColor(R.color.minebutton_color)
+        );
+
+        new MicrosoftBackgroundLogin(
+                false,
+                value.getQueryParameter("code")
+        ).performLogin(
+                mProgressListener,
+                mDoneListener,
+                mErrorListener
+        );
+
         return false;
     };
 
-    /* Triggered when we need to perform mojang login */
-    private final ExtraListener<String[]> mMojangLoginListener = (key, value) -> {
-        if(value[1].isEmpty()){ // Test mode
+    private final ExtraListener<String[]> mMojangLoginListener =
+            (key, value) -> {
+
+        if (value[1].isEmpty()) {
             MinecraftAccount account = new MinecraftAccount();
             account.username = value[0];
+
             try {
                 account.save();
-            }catch (IOException e){
-                Log.e("McAccountSpinner", "Failed to save the account : " + e);
+            } catch (IOException exception) {
+                Log.e(TAG, "Failed to save Java account", exception);
             }
 
             mDoneListener.onLoginDone(account);
         }
+
         return false;
     };
 
-
     @SuppressLint("ClickableViewAccessibility")
-    private void init(){
-        // Set visual properties
-        setBackgroundColor(getResources().getColor(R.color.background_status_bar));
-        mLoginBarPaint.setColor(getResources().getColor(R.color.minebutton_color));
-        mLoginBarPaint.setStrokeWidth(getResources().getDimensionPixelOffset(R.dimen._2sdp));
+    private void init() {
+        setBackgroundColor(
+                getResources().getColor(R.color.background_status_bar)
+        );
 
-        // Set behavior
+        mLoginBarPaint.setColor(
+                getResources().getColor(R.color.minebutton_color)
+        );
+
+        mLoginBarPaint.setStrokeWidth(
+                getResources().getDimensionPixelOffset(R.dimen._2sdp)
+        );
+
         reloadAccounts(true, 0);
+
         setOnItemSelectedListener(this);
 
-        ExtraCore.addExtraListener(ExtraConstants.MOJANG_LOGIN_TODO, mMojangLoginListener);
-        ExtraCore.addExtraListener(ExtraConstants.MICROSOFT_LOGIN_TODO, mMicrosoftLoginListener);
+        ExtraCore.addExtraListener(
+                ExtraConstants.MOJANG_LOGIN_TODO,
+                mMojangLoginListener
+        );
+
+        ExtraCore.addExtraListener(
+                ExtraConstants.MICROSOFT_LOGIN_TODO,
+                mMicrosoftLoginListener
+        );
     }
 
-
     @Override
-    public final void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-        if(position == 0){  // Add account button
-            if(mAccountList.size() > 1){
-                ExtraCore.setValue(ExtraConstants.SELECT_AUTH_METHOD, true);
+    public final void onItemSelected(
+            AdapterView<?> parent,
+            View view,
+            int position,
+            long id
+    ) {
+        if (position == 0) {
+            mSelectedBedrockAccount = null;
+
+            if (mAccountList.size() > 1) {
+                ExtraCore.setValue(
+                        ExtraConstants.SELECT_AUTH_METHOD,
+                        true
+                );
             }
+
             return;
         }
 
         pickAccount(position);
-        if(mSelectecAccount != null)
+
+        if (mSelectecAccount != null) {
             performLogin(mSelectecAccount);
+        }
     }
 
     @Override
-    public final void onNothingSelected(AdapterView<?> parent) {}
-
+    public final void onNothingSelected(AdapterView<?> parent) {
+    }
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if(mLoginBarWidth == -1) mLoginBarWidth = getWidth(); // Initial draw
+        if (mLoginBarWidth == -1) {
+            mLoginBarWidth = getWidth();
+        }
 
-        float bottom = getHeight() - mLoginBarPaint.getStrokeWidth()/2;
-        canvas.drawLine(0, bottom, mLoginBarWidth, bottom, mLoginBarPaint);
+        float bottom =
+                getHeight() - mLoginBarPaint.getStrokeWidth() / 2;
+
+        canvas.drawLine(
+                0,
+                bottom,
+                mLoginBarWidth,
+                bottom,
+                mLoginBarPaint
+        );
     }
 
-    public void removeCurrentAccount(){
+    public void removeCurrentAccount() {
         removeAccount(getSelectedItemPosition());
     }
 
     private void removeAccount(int position) {
-        if(position == 0) return;
-        File accountFile = new File(Tools.DIR_ACCOUNT_NEW, mAccountList.get(position)+".json");
-        if(accountFile.exists()) accountFile.delete();
-        mAccountList.remove(position);
+        if (position <= 0 || position >= mAccountList.size()) {
+            return;
+        }
 
-        reloadAccounts(false, 0);
+        String accountName = mAccountList.get(position);
+
+        BedrockAccount bedrockAccount =
+                mBedrockAccountMap.get(accountName);
+
+        if (bedrockAccount != null) {
+            removeBedrockAccount(bedrockAccount);
+            return;
+        }
+
+        File accountFile = new File(
+                Tools.DIR_ACCOUNT_NEW,
+                accountName + ".json"
+        );
+
+        if (accountFile.exists() && !accountFile.delete()) {
+            Toast.makeText(
+                    getContext(),
+                    "Could not remove Java account.",
+                    Toast.LENGTH_SHORT
+            ).show();
+            return;
+        }
+
+        if (mSelectecAccount != null
+                && accountName.equals(mSelectecAccount.username)) {
+            mSelectecAccount = null;
+        }
+
+        reloadAccounts(true, 0);
+    }
+
+    private void removeBedrockAccount(BedrockAccount account) {
+        if (account == null) {
+            return;
+        }
+
+        new AlertDialog.Builder(getContext())
+                .setTitle("Remove Bedrock account?")
+                .setMessage(
+                        "Remove " + account.username
+                                + " from this launcher?"
+                )
+                .setNegativeButton(
+                        android.R.string.cancel,
+                        null
+                )
+                .setPositiveButton(
+                        R.string.global_delete,
+                        (dialog, which) -> {
+                            try {
+                                boolean deleted =
+                                        BedrockAccountStore.delete(account.xuid);
+
+                                if (!deleted) {
+                                    Toast.makeText(
+                                            getContext(),
+                                            "Account was not found.",
+                                            Toast.LENGTH_SHORT
+                                    ).show();
+                                }
+
+                                if (mSelectedBedrockAccount != null
+                                        && account.xuid.equals(
+                                                mSelectedBedrockAccount.xuid
+                                        )) {
+                                    mSelectedBedrockAccount = null;
+                                }
+
+                                reloadAccounts(true, 0);
+
+                            } catch (Exception exception) {
+                                Log.e(
+                                        TAG,
+                                        "Failed to remove Bedrock account",
+                                        exception
+                                );
+
+                                Toast.makeText(
+                                        getContext(),
+                                        "Could not remove Bedrock account.",
+                                        Toast.LENGTH_LONG
+                                ).show();
+                            }
+                        }
+                )
+                .show();
     }
 
     @Keep
-    public void setLoginBarWidth(float value){
+    public void setLoginBarWidth(float value) {
         mLoginBarWidth = value;
-        invalidate(); // Need to redraw each time this is changed
+        invalidate();
     }
 
-    /** Allows checking whether we have an online account */
-    public boolean isAccountOnline(){
-        return mSelectecAccount != null && !mSelectecAccount.accessToken.equals("0");
+    public boolean isAccountOnline() {
+        return mSelectecAccount != null
+                && mSelectecAccount.accessToken != null
+                && !mSelectecAccount.accessToken.equals("0");
     }
 
-    public MinecraftAccount getSelectedAccount(){
+    public MinecraftAccount getSelectedAccount() {
         return mSelectecAccount;
     }
 
-    public int getLoginState(){
+    public BedrockAccount getSelectedBedrockAccount() {
+        return mSelectedBedrockAccount;
+    }
+
+    public boolean isBedrockAccountSelected() {
+        return mSelectedBedrockAccount != null;
+    }
+
+    public int getLoginState() {
         return mLoginStep;
     }
 
-    public boolean isLoginDone(){
+    public boolean isLoginDone() {
         return mLoginStep >= MAX_LOGIN_STEP;
     }
 
+    public void reloadAccountsFromFiles() {
+        reloadAccounts(true, 0);
+    }
+
     @SuppressLint("ClickableViewAccessibility")
-    private void setNoAccountBehavior(){
-        // Set custom behavior when no account are present, to make it act as a button
-        if(mAccountList.size() != 1){
-            // Remove any touch listener
+    private void setNoAccountBehavior() {
+        if (mAccountList.size() != 1) {
             setOnTouchListener(null);
             return;
         }
 
-        // Make the spinner act like a button, since there is no item to really select
-        setOnTouchListener((v, event) -> {
-            if(event.getAction() != MotionEvent.ACTION_UP) return false;
-            // The activity should intercept this and spawn another fragment
-            ExtraCore.setValue(ExtraConstants.SELECT_AUTH_METHOD, true);
+        setOnTouchListener((view, event) -> {
+            if (event.getAction() != MotionEvent.ACTION_UP) {
+                return false;
+            }
+
+            ExtraCore.setValue(
+                    ExtraConstants.SELECT_AUTH_METHOD,
+                    true
+            );
+
             return true;
         });
     }
 
-    /**
-     * Reload the spinner, from memory or from scratch. A default account can be selected
-     * @param fromFiles Whether we use files as the source of truth
-     * @param overridePosition Force the spinner to be at this position, if not 0
-     */
-    private void reloadAccounts(boolean fromFiles, int overridePosition){
-        if(fromFiles){
-            mAccountList.clear();
+    private void reloadAccounts(
+            boolean fromFiles,
+            int overridePosition
+    ) {
+        String previousBedrockXuid =
+                mSelectedBedrockAccount == null
+                        ? null
+                        : mSelectedBedrockAccount.xuid;
 
-            mAccountList.add(getContext().getString(R.string.main_add_account));
+        String previousJavaUsername =
+                mSelectecAccount == null
+                        ? null
+                        : mSelectecAccount.username;
+
+        if (fromFiles) {
+            mAccountList.clear();
+            mBedrockAccountMap.clear();
+
+            mAccountList.add(
+                    getContext().getString(R.string.main_add_account)
+            );
+
             File accountFolder = new File(Tools.DIR_ACCOUNT_NEW);
-            if(accountFolder.exists()){
-                for (String fileName : accountFolder.list()) {
-                    mAccountList.add(fileName.substring(0, fileName.length() - 5));
+
+            String[] javaFiles = accountFolder.list();
+
+            if (javaFiles != null) {
+                for (String fileName : javaFiles) {
+                    if (fileName.endsWith(".json")) {
+                        mAccountList.add(
+                                fileName.substring(
+                                        0,
+                                        fileName.length() - 5
+                                )
+                        );
+                    }
                 }
             }
+
+            try {
+                List<BedrockAccount> bedrockAccounts =
+                        BedrockAccountStore.loadAll();
+
+                for (BedrockAccount account : bedrockAccounts) {
+                    if (account == null
+                            || account.xuid == null
+                            || account.username == null) {
+                        continue;
+                    }
+
+                    String displayName =
+                            account.username + BEDROCK_SUFFIX;
+
+                    mBedrockAccountMap.put(
+                            displayName,
+                            account
+                    );
+
+                    if (!mAccountList.contains(displayName)) {
+                        mAccountList.add(displayName);
+                    }
+                }
+
+            } catch (Exception exception) {
+                Log.e(
+                        TAG,
+                        "Could not load Bedrock accounts",
+                        exception
+                );
+            }
         }
 
-        String[] accountArray = mAccountList.toArray(new String[0]);
-        AccountAdapter accountAdapter = new AccountAdapter(getContext(), R.layout.item_minecraft_account, accountArray);
-        accountAdapter.setDropDownViewResource(R.layout.item_minecraft_account);
+        String[] accountArray =
+                mAccountList.toArray(new String[0]);
+
+        AccountAdapter accountAdapter = new AccountAdapter(
+                getContext(),
+                R.layout.item_minecraft_account,
+                accountArray
+        );
+
+        accountAdapter.setDropDownViewResource(
+                R.layout.item_minecraft_account
+        );
+
         setAdapter(accountAdapter);
 
-        // Pick what's available, might just be the the add account "button"
-        pickAccount(overridePosition == 0 ? -1 : overridePosition);
-        if(mSelectecAccount != null)
+        int selectedPosition = overridePosition;
+
+        if (selectedPosition == 0) {
+            selectedPosition = -1;
+
+            if (previousBedrockXuid != null) {
+                for (int i = 1; i < mAccountList.size(); i++) {
+                    BedrockAccount account =
+                            mBedrockAccountMap.get(mAccountList.get(i));
+
+                    if (account != null
+                            && previousBedrockXuid.equals(account.xuid)) {
+                        selectedPosition = i;
+                        break;
+                    }
+                }
+            }
+
+            if (selectedPosition == -1 && previousJavaUsername != null) {
+                selectedPosition =
+                        mAccountList.indexOf(previousJavaUsername);
+            }
+        }
+
+        pickAccount(selectedPosition);
+
+        if (mSelectecAccount != null) {
             performLogin(mSelectecAccount);
+        }
 
-        // Remove or add the behavior if needed
         setNoAccountBehavior();
-
     }
 
-    private void performLogin(MinecraftAccount minecraftAccount){
-        if(minecraftAccount.isLocal()) return;
-
-        mLoginBarPaint.setColor(getResources().getColor(R.color.minebutton_color));
-        if(minecraftAccount.isMicrosoft){
-            if(System.currentTimeMillis() > minecraftAccount.expiresAt){
-                // Perform login only if needed
-                new MicrosoftBackgroundLogin(true, minecraftAccount.msaRefreshToken)
-                        .performLogin(mProgressListener, mDoneListener, mErrorListener);
-            }
+    private void performLogin(MinecraftAccount minecraftAccount) {
+        if (minecraftAccount == null || minecraftAccount.isLocal()) {
             return;
+        }
+
+        mLoginBarPaint.setColor(
+                getResources().getColor(R.color.minebutton_color)
+        );
+
+        if (minecraftAccount.isMicrosoft) {
+            if (System.currentTimeMillis() > minecraftAccount.expiresAt) {
+                new MicrosoftBackgroundLogin(
+                        true,
+                        minecraftAccount.msaRefreshToken
+                ).performLogin(
+                        mProgressListener,
+                        mDoneListener,
+                        mErrorListener
+                );
+            }
         }
     }
 
-    /** Pick the selected account, the one in settings if 0 is passed */
-    private void pickAccount(int position){
-        MinecraftAccount selectedAccount;
-        if(position != -1){
-            PojavProfile.setCurrentProfile(getContext(), mAccountList.get(position));
-            selectedAccount = PojavProfile.getCurrentProfileContent(getContext(), mAccountList.get(position));
+    private void pickAccount(int position) {
+        if (position > 0 && position < mAccountList.size()) {
+            String selectedName = mAccountList.get(position);
 
+            BedrockAccount bedrockAccount =
+                    mBedrockAccountMap.get(selectedName);
 
-            // WORKAROUND
-            // Account file corrupted due to previous versions having improper encoding
-            if (selectedAccount == null){
-                removeCurrentAccount();
-                pickAccount(-1);
+            if (bedrockAccount != null) {
+                mSelectedBedrockAccount = bedrockAccount;
+                mSelectecAccount = null;
+
+                setSelection(position);
+                setImageFromSelectedAccount();
+
+                return;
+            }
+
+            mSelectedBedrockAccount = null;
+
+            PojavProfile.setCurrentProfile(
+                    getContext(),
+                    selectedName
+            );
+
+            MinecraftAccount selectedAccount =
+                    PojavProfile.getCurrentProfileContent(
+                            getContext(),
+                            selectedName
+                    );
+
+            if (selectedAccount == null) {
+                reloadAccounts(true, 0);
                 setSelection(0);
                 return;
             }
+
+            mSelectecAccount = selectedAccount;
             setSelection(position);
-        }else {
-            // Get the current profile, or the first available profile if the wanted one is unavailable
-            selectedAccount = PojavProfile.getCurrentProfileContent(getContext(), null);
+
+        } else {
+            mSelectedBedrockAccount = null;
+
+            MinecraftAccount selectedAccount =
+                    PojavProfile.getCurrentProfileContent(
+                            getContext(),
+                            null
+                    );
+
+            mSelectecAccount = selectedAccount;
+
             int spinnerPosition = selectedAccount == null
-                    ? mAccountList.size() <= 1 ? 0 : 1
+                    ? (mAccountList.size() <= 1 ? 0 : 1)
                     : mAccountList.indexOf(selectedAccount.username);
+
+            if (spinnerPosition < 0) {
+                spinnerPosition = 0;
+            }
+
+            if (spinnerPosition > 0
+                    && mBedrockAccountMap.containsKey(
+                            mAccountList.get(spinnerPosition)
+                    )) {
+                spinnerPosition = 0;
+            }
+
             setSelection(spinnerPosition, false);
         }
 
-        mSelectecAccount = selectedAccount;
         setImageFromSelectedAccount();
     }
 
-    @Deprecated()
-    /* Legacy behavior, update the head image manually for the selected account */
-    private void setImageFromSelectedAccount(){
+    @Deprecated
+    private void setImageFromSelectedAccount() {
         BitmapDrawable oldBitmapDrawable = mHeadDrawable;
 
-        if(mSelectecAccount != null){
+        if (mSelectecAccount != null) {
             View layout = getSelectedView();
-            if(layout != null){
-                ExtendedTextView view = layout.findViewById(R.id.account_item);
+
+            if (layout != null) {
+                ExtendedTextView view =
+                        layout.findViewById(R.id.account_item);
+
                 Bitmap bitmap = mSelectecAccount.getSkinFace();
-                if(bitmap != null) {
-                    mHeadDrawable = new BitmapDrawable(getResources(), bitmap);
-                    view.setCompoundDrawables(mHeadDrawable, null, null, null);
-                }else{
-                    view.setCompoundDrawables(null, null, null, null);
+
+                if (bitmap != null) {
+                    mHeadDrawable = new BitmapDrawable(
+                            getResources(),
+                            bitmap
+                    );
+
+                    view.setCompoundDrawables(
+                            mHeadDrawable,
+                            null,
+                            null,
+                            null
+                    );
+                } else {
+                    view.setCompoundDrawables(
+                            null,
+                            null,
+                            null,
+                            null
+                    );
                 }
+
                 view.postProcessDrawables();
             }
+        } else {
+            View layout = getSelectedView();
+
+            if (layout != null) {
+                ExtendedTextView view =
+                        layout.findViewById(R.id.account_item);
+
+                view.setCompoundDrawables(
+                        null,
+                        null,
+                        null,
+                        null
+                );
+
+                view.postProcessDrawables();
+            }
+
+            mHeadDrawable = null;
         }
 
-        if(oldBitmapDrawable != null){
+        if (oldBitmapDrawable != null
+                && oldBitmapDrawable != mHeadDrawable) {
             oldBitmapDrawable.getBitmap().recycle();
         }
     }
 
     private class AccountAdapter extends ArrayAdapter<String> {
 
-        private final HashMap<String, Drawable> mImageCache = new HashMap<>();
-        public AccountAdapter(@NonNull Context context, int resource, @NonNull String[] objects) {
+        private final HashMap<String, Drawable> mImageCache =
+                new HashMap<>();
+
+        AccountAdapter(
+                @NonNull Context context,
+                int resource,
+                @NonNull String[] objects
+        ) {
             super(context, resource, objects);
         }
 
+        @NonNull
         @Override
-        public View getDropDownView(int position, @Nullable View convertView, @NonNull ViewGroup parent) {
-            if(convertView == null){
-                convertView = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_minecraft_account, parent, false);
+        public View getDropDownView(
+                int position,
+                @Nullable View convertView,
+                @NonNull ViewGroup parent
+        ) {
+            if (convertView == null) {
+                convertView = LayoutInflater.from(parent.getContext())
+                        .inflate(
+                                R.layout.item_minecraft_account,
+                                parent,
+                                false
+                        );
             }
 
-            ExtendedTextView textview = convertView.findViewById(R.id.account_item);
-            ImageView deleteButton = convertView.findViewById(R.id.delete_account_button);
-            textview.setText(super.getItem(position));
+            ExtendedTextView textView =
+                    convertView.findViewById(R.id.account_item);
 
-            // Handle the "Add account section"
-            if(position == 0) {
-                textview.setCompoundDrawables(ResourcesCompat.getDrawable(parent.getResources(), R.drawable.ic_add, null), null, null, null);
+            ImageView deleteButton =
+                    convertView.findViewById(
+                            R.id.delete_account_button
+                    );
+
+            String item = getItem(position);
+
+            textView.setText(item);
+
+            if (position == 0) {
+                textView.setCompoundDrawables(
+                        ResourcesCompat.getDrawable(
+                                parent.getResources(),
+                                R.drawable.ic_add,
+                                null
+                        ),
+                        null,
+                        null,
+                        null
+                );
+
                 deleteButton.setVisibility(View.GONE);
-            }
-            else {
-                String username = super.getItem(position);
-                Drawable accountHead = mImageCache.get(username);
-                if (accountHead == null){
-                    accountHead = new BitmapDrawable(parent.getResources(), MinecraftAccount.getSkinFace(username));
-                    mImageCache.put(username, accountHead);
+
+            } else {
+                boolean isBedrock =
+                        mBedrockAccountMap.containsKey(item);
+
+                if (isBedrock) {
+                    textView.setCompoundDrawables(
+                            null,
+                            null,
+                            null,
+                            null
+                    );
+                } else {
+                    Drawable accountHead = mImageCache.get(item);
+
+                    if (accountHead == null) {
+                        Bitmap skin =
+                                MinecraftAccount.getSkinFace(item);
+
+                        if (skin != null) {
+                            accountHead = new BitmapDrawable(
+                                    parent.getResources(),
+                                    skin
+                            );
+
+                            mImageCache.put(item, accountHead);
+                        }
+                    }
+
+                    textView.setCompoundDrawables(
+                            accountHead,
+                            null,
+                            null,
+                            null
+                    );
                 }
-                textview.setCompoundDrawables(accountHead, null, null, null);
 
                 deleteButton.setVisibility(View.VISIBLE);
-                deleteButton.setOnClickListener(v -> {
-                    showDeleteDialog(getContext(), position);
-                });
+
+                deleteButton.setOnClickListener(
+                        view -> showDeleteDialog(
+                                getContext(),
+                                position
+                        )
+                );
             }
+
             return convertView;
         }
 
-
-
         @NonNull
         @Override
-        public View getView(int position, View convertView, @NonNull ViewGroup parent) {
-            View view = getDropDownView(position, convertView, parent);
-            view.findViewById(R.id.delete_account_button).setVisibility(View.GONE);
+        public View getView(
+                int position,
+                @Nullable View convertView,
+                @NonNull ViewGroup parent
+        ) {
+            View view = getDropDownView(
+                    position,
+                    convertView,
+                    parent
+            );
+
+            view.findViewById(
+                    R.id.delete_account_button
+            ).setVisibility(View.GONE);
+
             return view;
         }
 
-        private void showDeleteDialog(Context context, int position) {
+        private void showDeleteDialog(
+                Context context,
+                int position
+        ) {
+            String item = getItem(position);
+
+            boolean isBedrock =
+                    item != null
+                            && mBedrockAccountMap.containsKey(item);
+
             new AlertDialog.Builder(context)
-                    .setMessage(R.string.warning_remove_account)
-                    .setPositiveButton(android.R.string.cancel, null)
-                    .setNeutralButton(R.string.global_delete, (dialog, which) -> {
-                        onDetachedFromWindow();
-                        removeAccount(position);
-                    })
+                    .setMessage(
+                            isBedrock
+                                    ? "Remove this Bedrock account from this device?"
+                                    : context.getString(
+                                            R.string.warning_remove_account
+                                    )
+                    )
+                    .setPositiveButton(
+                            android.R.string.cancel,
+                            null
+                    )
+                    .setNeutralButton(
+                            R.string.global_delete,
+                            (dialog, which) -> removeAccount(position)
+                    )
                     .show();
         }
     }
-
-
-
 }
