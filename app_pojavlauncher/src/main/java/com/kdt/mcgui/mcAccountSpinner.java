@@ -1,5 +1,7 @@
 package com.kdt.mcgui;
 
+import net.kdt.pojavlaunch.value.BedrockAccount;
+import net.kdt.pojavlaunch.value.BedrockAccountStore;
 import android.animation.ObjectAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
