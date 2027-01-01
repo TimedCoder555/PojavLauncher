@@ -6,16 +6,17 @@ import net.kdt.pojavlaunch.Tools;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
-/**
- * Safe diagnostic logger for Bedrock/Xbox authentication.
- *
- * Never logs OAuth codes, access tokens, refresh tokens,
- * XUIDs, gamertags, or raw server responses.
- */
 public final class BedrockAuthLogger {
 
     private static final String FILE_NAME = "bedrock_auth.log";
+
+    private static long startedAt;
+    private static long stageStartedAt;
+    private static String currentStage = "Unknown";
 
     private BedrockAuthLogger() {
     }
@@ -24,81 +25,193 @@ public final class BedrockAuthLogger {
         return new File(Tools.DIR_DATA, FILE_NAME);
     }
 
+    // Starts a new diagnostic session.
     public static synchronized void begin() {
-        write("=== Bedrock authentication started ===\n", false);
+
+        startedAt = System.currentTimeMillis();
+        stageStartedAt = startedAt;
+        currentStage = "Starting";
+
+        write(
+                "========== PBL DIAGNOSTICS ==========\n",
+                false
+        );
+
+        event("AUTH_STARTED");
+        event("DIAGNOSTIC_VERSION: 2.0");
     }
 
+    // Records the current authentication stage.
     public static synchronized void step(String stage) {
-        write("STAGE: " + safeStage(stage) + "\n", true);
+
+        long now = System.currentTimeMillis();
+
+        if (!"Starting".equals(currentStage)
+                && stageStartedAt > 0) {
+
+            event(
+                    "PREVIOUS_STAGE_DURATION_MS: "
+                            + (now - stageStartedAt)
+            );
+        }
+
+        currentStage = safeValue(stage);
+        stageStartedAt = now;
+
+        event("STAGE: " + currentStage);
     }
 
+    // Records a safe diagnostic event.
+    public static synchronized void event(String message) {
+        write(safeValue(message), true);
+    }
+
+    // Records HTTP response status only.
+    public static synchronized void httpStatus(int status) {
+        event("HTTP_STATUS: " + status);
+    }
+
+    // Records Xbox error code only.
+    public static synchronized void xboxError(long errorCode) {
+
+        if (errorCode >= 0) {
+            event("XBOX_XERR: " + errorCode);
+        } else {
+            event("XBOX_XERR: UNAVAILABLE");
+        }
+    }
+
+    // Records successful authentication.
     public static synchronized void success() {
-        write("RESULT: SUCCESS\n", true);
+
+        event("RESULT: SUCCESS");
+
+        event(
+                "TOTAL_DURATION_MS: "
+                        + getTotalDuration()
+        );
+
+        event("========== END DIAGNOSTICS ==========");
     }
 
-    /**
-     * Records an HTTP status code only.
-     */
-    public static synchronized void httpStatus(int statusCode) {
-        if (statusCode < 100 || statusCode > 599) {
-            return;
-        }
-
-        write("HTTP_STATUS: " + statusCode + "\n", true);
-    }
-
-    /**
-     * Records the numeric Xbox XErr code only.
-     */
-    public static synchronized void xboxError(long xerr) {
-        if (xerr < 0) {
-            return;
-        }
-
-        write("XBOX_XERR: " + xerr + "\n", true);
-    }
-
+    // Records failure without exception messages or response bodies.
     public static synchronized void failure(
             String stage,
             Throwable error
     ) {
-        StringBuilder message = new StringBuilder();
 
-        message.append("RESULT: FAILED\n");
-        message.append("FAILED_STAGE: ")
-                .append(safeStage(stage))
-                .append('\n');
+        currentStage = safeValue(stage);
+
+        event("RESULT: FAILED");
+        event("FAILED_STAGE: " + currentStage);
+
+        event(
+                "TOTAL_DURATION_MS: "
+                        + getTotalDuration()
+        );
+
+        if (stageStartedAt > 0) {
+            event(
+                    "FAILED_STAGE_DURATION_MS: "
+                            + (System.currentTimeMillis()
+                            - stageStartedAt)
+            );
+        }
 
         Throwable current = error;
+
         int depth = 0;
 
         while (current != null && depth < 5) {
-            message.append("EXCEPTION_")
-                    .append(depth)
-                    .append(": ")
-                    .append(current.getClass().getName())
-                    .append('\n');
+
+            event(
+                    "EXCEPTION_"
+                            + depth
+                            + ": "
+                            + current.getClass().getName()
+            );
+
+            // Record code locations, never exception messages.
+            StackTraceElement[] trace =
+                    current.getStackTrace();
+
+            int limit = Math.min(trace.length, 8);
+
+            for (int i = 0; i < limit; i++) {
+
+                StackTraceElement frame = trace[i];
+
+                event(
+                        "TRACE_"
+                                + depth
+                                + "_"
+                                + i
+                                + ": "
+                                + frame.getClassName()
+                                + "."
+                                + frame.getMethodName()
+                                + " ("
+                                + frame.getFileName()
+                                + ":"
+                                + frame.getLineNumber()
+                                + ")"
+                );
+            }
 
             current = current.getCause();
             depth++;
         }
 
-        write(message.toString(), true);
+        event("========== END DIAGNOSTICS ==========");
     }
 
-    private static String safeStage(String stage) {
-        if (stage == null) {
+    private static long getTotalDuration() {
+
+        if (startedAt <= 0) {
+            return 0L;
+        }
+
+        return System.currentTimeMillis() - startedAt;
+    }
+
+    private static String timestamp() {
+
+        SimpleDateFormat format =
+                new SimpleDateFormat(
+                        "yyyy-MM-dd HH:mm:ss.SSS",
+                        Locale.US
+                );
+
+        return format.format(new Date());
+    }
+
+    private static String safeValue(String value) {
+
+        if (value == null) {
             return "Unknown";
         }
 
-        return stage
+        String safe = value
                 .replace('\n', ' ')
-                .replace('\r', ' ');
+                .replace('\r', ' ')
+                .replace('\t', ' ');
+
+        if (safe.length() > 180) {
+            safe = safe.substring(0, 180);
+        }
+
+        return safe;
     }
 
-    private static void write(String text, boolean append) {
+    private static void write(
+            String message,
+            boolean append
+    ) {
+
         try {
+
             File file = getLogFile();
+
             File parent = file.getParentFile();
 
             if (parent != null
@@ -107,18 +220,26 @@ public final class BedrockAuthLogger {
                 return;
             }
 
+            String line =
+                    "["
+                            + timestamp()
+                            + "] "
+                            + message
+                            + "\n";
+
             try (FileOutputStream output =
                          new FileOutputStream(file, append)) {
 
                 output.write(
-                        text.getBytes(StandardCharsets.UTF_8)
+                        line.getBytes(StandardCharsets.UTF_8)
                 );
 
                 output.flush();
             }
 
         } catch (Exception ignored) {
-            // Logging must never interrupt authentication.
+
+            // Diagnostics must never interrupt authentication.
         }
     }
 }
