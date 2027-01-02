@@ -1,11 +1,12 @@
+
 package net.kdt.pojavlaunch;
 
 import static android.content.res.Configuration.ORIENTATION_PORTRAIT;
 
 import android.Manifest;
-import android.content.Intent;
 import android.app.NotificationManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -59,10 +60,13 @@ public class LauncherActivity extends BaseActivity {
 
     public static final String SETTING_FRAGMENT_TAG = "SETTINGS_FRAGMENT";
 
+    private static final String BEDROCK_PACKAGE =
+            "com.mojang.minecraftpe";
+
     public final ActivityResultLauncher<Object> modInstallerLauncher =
             registerForActivityResult(
                     new OpenDocumentWithExtension("jar"),
-                    (data) -> {
+                    data -> {
                         if (data != null) {
                             Tools.launchModInstaller(this, data);
                         }
@@ -77,7 +81,9 @@ public class LauncherActivity extends BaseActivity {
     private ModloaderInstallTracker mInstallTracker;
     private NotificationManager mNotificationManager;
 
-    /* Allows to switch from one button type to another. */
+    /*
+     * Allows switching between the settings and home button icons.
+     */
     private final FragmentManager.FragmentLifecycleCallbacks
             mFragmentCallbackListener =
             new FragmentManager.FragmentLifecycleCallbacks() {
@@ -96,10 +102,7 @@ public class LauncherActivity extends BaseActivity {
                     )
             );
 
-            /*
-             * Refresh both Java and Bedrock accounts whenever
-             * the main menu becomes visible again.
-             */
+            // Refresh Java and Bedrock accounts when returning home.
             if (f instanceof MainMenuFragment
                     && mAccountSpinner != null) {
                 mAccountSpinner.reloadAccountsFromFiles();
@@ -107,23 +110,22 @@ public class LauncherActivity extends BaseActivity {
         }
     };
 
-    /* Listener for the back button in settings. */
+    /* Listener for returning from the settings screen. */
     private final ExtraListener<String> mBackPreferenceListener =
             (key, value) -> {
-                if (value.equals("true")) {
+                if ("true".equals(value)) {
                     onBackPressed();
                 }
                 return false;
             };
 
-    /* Listener for the authentication method selection screen. */
+    /* Listener for opening the authentication method selector. */
     private final ExtraListener<Boolean> mSelectAuthMethod =
             (key, value) -> {
 
         Fragment fragment = getSupportFragmentManager()
                 .findFragmentById(mFragmentView.getId());
 
-        // Allow starting Add Account only from the main menu.
         if (!(fragment instanceof MainMenuFragment)) {
             return false;
         }
@@ -140,7 +142,7 @@ public class LauncherActivity extends BaseActivity {
 
     /*
      * Separate Bedrock Microsoft authentication callback.
-     * This must never call the Java performLogin() method.
+     * This does not use Java Edition authentication.
      */
     private final ExtraListener<Uri> mBedrockMicrosoftLoginListener =
             (key, value) -> {
@@ -201,7 +203,7 @@ public class LauncherActivity extends BaseActivity {
         return false;
     };
 
-    /* Listener for the settings fragment. */
+    /* Settings button and home button click listener. */
     private final View.OnClickListener mSettingButtonListener = v -> {
 
         Fragment fragment = getSupportFragmentManager()
@@ -215,14 +217,16 @@ public class LauncherActivity extends BaseActivity {
                     null
             );
         } else {
-            // The settings button doubles as a home button.
             Tools.backToMainMenu(this);
         }
     };
 
     /*
-     * Existing Java Edition launch flow.
-     * Bedrock accounts are not Java Edition credentials.
+     * Main Play button listener.
+     *
+     * Bedrock accounts are handled separately.
+     * Java Edition accounts continue through the original
+     * Pojav MinecraftDownloader launch flow.
      */
     private final ExtraListener<Boolean> mLaunchGameListener =
             (key, value) -> {
@@ -233,6 +237,35 @@ public class LauncherActivity extends BaseActivity {
                     R.string.tasks_ongoing,
                     Toast.LENGTH_LONG
             ).show();
+
+            return false;
+        }
+
+        /*
+         * Handle Bedrock before checking the Java profile.
+         * Opening the official Bedrock app does not require
+         * a Java Edition profile or version.
+         */
+        if (mAccountSpinner.isBedrockAccountSelected()) {
+            launchOfficialBedrockApp();
+            return false;
+        }
+
+        /*
+         * From this point onward, the original Java Edition
+         * launch validation and launch flow are preserved.
+         */
+        if (mAccountSpinner.getSelectedAccount() == null) {
+            Toast.makeText(
+                    this,
+                    R.string.no_saved_accounts,
+                    Toast.LENGTH_LONG
+            ).show();
+
+            ExtraCore.setValue(
+                    ExtraConstants.SELECT_AUTH_METHOD,
+                    true
+            );
 
             return false;
         }
@@ -273,35 +306,6 @@ public class LauncherActivity extends BaseActivity {
             return false;
         }
 
-        
-// Handle Bedrock selection separately from Java Edition.
-if (mAccountSpinner.isBedrockAccountSelected()) {
-    Toast.makeText(
-            this,
-            "Bedrock account selected. Bedrock game launching "
-                    + "is not implemented yet.",
-            Toast.LENGTH_LONG
-    ).show();
-
-    return false;
-}
-
-// Existing Java Edition account validation.
-if (mAccountSpinner.getSelectedAccount() == null) {
-    Toast.makeText(
-            this,
-            R.string.no_saved_accounts,
-            Toast.LENGTH_LONG
-    ).show();
-
-    ExtraCore.setValue(
-            ExtraConstants.SELECT_AUTH_METHOD,
-            true
-    );
-
-    return false;
-}
-
         String normalizedVersionId =
                 AsyncMinecraftDownloader.normalizeVersionId(
                         prof.lastVersionId
@@ -312,7 +316,7 @@ if (mAccountSpinner.getSelectedAccount() == null) {
                         normalizedVersionId
                 );
 
-        // Do not load unsupported versions for demo accounts.
+        // Preserve the existing demo-account version restriction.
         if (mAccountSpinner.getSelectedAccount().isDemo()) {
 
             boolean isOlderThan13 = true;
@@ -355,10 +359,45 @@ if (mAccountSpinner.getSelectedAccount() == null) {
         return false;
     };
 
+    /*
+     * Opens the official Minecraft Bedrock Android application.
+     *
+     * This only opens the installed app. It does not transfer
+     * PBL's saved Xbox credentials into that app.
+     */
+    private void launchOfficialBedrockApp() {
+
+        Intent launchIntent =
+                getPackageManager().getLaunchIntentForPackage(
+                        BEDROCK_PACKAGE
+                );
+
+        if (launchIntent == null) {
+            Toast.makeText(
+                    this,
+                    "Minecraft Bedrock is not installed. "
+                            + "Install the official Minecraft app first.",
+                    Toast.LENGTH_LONG
+            ).show();
+
+            return;
+        }
+
+        try {
+            startActivity(launchIntent);
+        } catch (Exception e) {
+            Toast.makeText(
+                    this,
+                    "Could not open Minecraft Bedrock.",
+                    Toast.LENGTH_LONG
+            ).show();
+        }
+    }
+
     private final TaskCountListener
             mDoubleLaunchPreventionListener = taskCount -> {
 
-        // Hide the game-start notification while tasks are executing.
+        // Hide the game-start notification while tasks are running.
         if (taskCount > 0) {
             Tools.runOnUiThread(() ->
                     mNotificationManager.cancel(
@@ -463,7 +502,6 @@ if (mAccountSpinner.getSelectedAccount() == null) {
                 mSelectAuthMethod
         );
 
-        // Register the separate Bedrock callback listener.
         ExtraCore.addExtraListener(
                 ExtraConstants.BEDROCK_MICROSOFT_LOGIN_TODO,
                 mBedrockMicrosoftLoginListener
@@ -573,7 +611,7 @@ if (mAccountSpinner.getSelectedAccount() == null) {
                 );
     }
 
-    /** Custom implementation to feel more natural when a backstack isn't present. */
+    /** Custom back button implementation. */
     @Override
     public void onBackPressed() {
 
@@ -582,14 +620,11 @@ if (mAccountSpinner.getSelectedAccount() == null) {
                         MicrosoftLoginFragment.TAG
                 );
 
-        if (fragment != null) {
-            if (fragment.canGoBack()) {
-                fragment.goBack();
-                return;
-            }
+        if (fragment != null && fragment.canGoBack()) {
+            fragment.goBack();
+            return;
         }
 
-        // Check if we are at the root.
         if (getVisibleFragment("ROOT") != null) {
             finish();
         }
@@ -714,7 +749,7 @@ if (mAccountSpinner.getSelectedAccount() == null) {
         );
     }
 
-    /** Stuff all the view boilerplate here. */
+    /** Bind the activity views. */
     private void bindViews() {
 
         mFragmentView =
