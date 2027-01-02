@@ -1,3 +1,4 @@
+
 package net.kdt.pojavlaunch;
 
 import static android.content.res.Configuration.ORIENTATION_PORTRAIT;
@@ -55,12 +56,18 @@ import java.lang.ref.WeakReference;
 import java.text.ParseException;
 
 public class LauncherActivity extends BaseActivity {
+
     public static final String SETTING_FRAGMENT_TAG = "SETTINGS_FRAGMENT";
 
     public final ActivityResultLauncher<Object> modInstallerLauncher =
-            registerForActivityResult(new OpenDocumentWithExtension("jar"), (data)->{
-                if(data != null) Tools.launchModInstaller(this, data);
-            });
+            registerForActivityResult(
+                    new OpenDocumentWithExtension("jar"),
+                    (data) -> {
+                        if (data != null) {
+                            Tools.launchModInstaller(this, data);
+                        }
+                    }
+            );
 
     private mcAccountSpinner mAccountSpinner;
     private FragmentContainerView mFragmentView;
@@ -70,9 +77,11 @@ public class LauncherActivity extends BaseActivity {
     private ModloaderInstallTracker mInstallTracker;
     private NotificationManager mNotificationManager;
 
-    /* Allows to switch from one button "type" to another */
-    private final FragmentManager.FragmentLifecycleCallbacks mFragmentCallbackListener =
+    /* Allows to switch from one button type to another. */
+    private final FragmentManager.FragmentLifecycleCallbacks
+            mFragmentCallbackListener =
             new FragmentManager.FragmentLifecycleCallbacks() {
+
         @Override
         public void onFragmentResumed(
                 @NonNull FragmentManager fm,
@@ -86,22 +95,38 @@ public class LauncherActivity extends BaseActivity {
                                     : R.drawable.ic_menu_home
                     )
             );
+
+            /*
+             * Refresh both Java and Bedrock accounts whenever
+             * the main menu becomes visible again.
+             */
+            if (f instanceof MainMenuFragment
+                    && mAccountSpinner != null) {
+                mAccountSpinner.reloadAccountsFromFiles();
+            }
         }
     };
 
-    /* Listener for the back button in settings */
-    private final ExtraListener<String> mBackPreferenceListener = (key, value) -> {
-        if(value.equals("true")) onBackPressed();
-        return false;
-    };
+    /* Listener for the back button in settings. */
+    private final ExtraListener<String> mBackPreferenceListener =
+            (key, value) -> {
+                if (value.equals("true")) {
+                    onBackPressed();
+                }
+                return false;
+            };
 
-    /* Listener for the auth method selection screen */
-    private final ExtraListener<Boolean> mSelectAuthMethod = (key, value) -> {
+    /* Listener for the authentication method selection screen. */
+    private final ExtraListener<Boolean> mSelectAuthMethod =
+            (key, value) -> {
+
         Fragment fragment = getSupportFragmentManager()
                 .findFragmentById(mFragmentView.getId());
 
-        // Allow starting the add account only from the main menu.
-        if(!(fragment instanceof MainMenuFragment)) return false;
+        // Allow starting Add Account only from the main menu.
+        if (!(fragment instanceof MainMenuFragment)) {
+            return false;
+        }
 
         Tools.swapFragment(
                 this,
@@ -117,7 +142,9 @@ public class LauncherActivity extends BaseActivity {
      * Separate Bedrock Microsoft authentication callback.
      * This must never call the Java performLogin() method.
      */
-    private final ExtraListener<Uri> mBedrockMicrosoftLoginListener = (key, value) -> {
+    private final ExtraListener<Uri> mBedrockMicrosoftLoginListener =
+            (key, value) -> {
+
         if (value == null) {
             Toast.makeText(
                     this,
@@ -140,40 +167,47 @@ public class LauncherActivity extends BaseActivity {
             return false;
         }
 
-        new MicrosoftBackgroundLogin(false, authCode).performBedrockLogin(
-                step -> {
-                    // ProgressLayout is updated by MicrosoftBackgroundLogin.
-                },
-                account -> {
-                    if (isFinishing() || isDestroyed()) return;
+        new MicrosoftBackgroundLogin(false, authCode)
+                .performBedrockLogin(
+                        step -> {
+                            // Progress is handled by MicrosoftBackgroundLogin.
+                        },
+                        account -> {
+                            if (isFinishing() || isDestroyed()) {
+                                return;
+                            }
 
-                    Toast.makeText(
-                            this,
-                            "Xbox account signed in: " + account.username
-                                    + ". Bedrock ownership is not verified.",
-                            Toast.LENGTH_LONG
-                    ).show();
-                },
-                error -> {
-                    if (isFinishing() || isDestroyed()) return;
+                            Toast.makeText(
+                                    this,
+                                    "Xbox account signed in: "
+                                            + account.username
+                                            + ". Bedrock ownership is not verified.",
+                                    Toast.LENGTH_LONG
+                            ).show();
+                        },
+                        error -> {
+                            if (isFinishing() || isDestroyed()) {
+                                return;
+                            }
 
-                    Toast.makeText(
-                            this,
-                            "Bedrock login failed. Please try again.",
-                            Toast.LENGTH_LONG
-                    ).show();
-                }
-        );
+                            Toast.makeText(
+                                    this,
+                                    "Bedrock login failed. Please try again.",
+                                    Toast.LENGTH_LONG
+                            ).show();
+                        }
+                );
 
         return false;
     };
 
-    /* Listener for the settings fragment */
+    /* Listener for the settings fragment. */
     private final View.OnClickListener mSettingButtonListener = v -> {
+
         Fragment fragment = getSupportFragmentManager()
                 .findFragmentById(mFragmentView.getId());
 
-        if(fragment instanceof MainMenuFragment) {
+        if (fragment instanceof MainMenuFragment) {
             Tools.swapFragment(
                     this,
                     LauncherPreferenceFragment.class,
@@ -181,13 +215,19 @@ public class LauncherActivity extends BaseActivity {
                     null
             );
         } else {
-            // The setting button doubles as a home button now.
+            // The settings button doubles as a home button.
             Tools.backToMainMenu(this);
         }
     };
 
-    private final ExtraListener<Boolean> mLaunchGameListener = (key, value) -> {
-        if(mProgressLayout.hasProcesses()) {
+    /*
+     * Existing Java Edition launch flow.
+     * Bedrock accounts are not Java Edition credentials.
+     */
+    private final ExtraListener<Boolean> mLaunchGameListener =
+            (key, value) -> {
+
+        if (mProgressLayout.hasProcesses()) {
             Toast.makeText(
                     this,
                     R.string.tasks_ongoing,
@@ -197,13 +237,15 @@ public class LauncherActivity extends BaseActivity {
             return false;
         }
 
-        String selectedProfile = LauncherPreferences.DEFAULT_PREF.getString(
-                LauncherPreferences.PREF_KEY_CURRENT_PROFILE,
-                ""
-        );
+        String selectedProfile =
+                LauncherPreferences.DEFAULT_PREF.getString(
+                        LauncherPreferences.PREF_KEY_CURRENT_PROFILE,
+                        ""
+                );
 
-        if (LauncherProfiles.mainProfileJson == null ||
-                !LauncherProfiles.mainProfileJson.profiles.containsKey(selectedProfile)) {
+        if (LauncherProfiles.mainProfileJson == null
+                || !LauncherProfiles.mainProfileJson.profiles
+                .containsKey(selectedProfile)) {
 
             Toast.makeText(
                     this,
@@ -215,11 +257,12 @@ public class LauncherActivity extends BaseActivity {
         }
 
         MinecraftProfile prof =
-                LauncherProfiles.mainProfileJson.profiles.get(selectedProfile);
+                LauncherProfiles.mainProfileJson.profiles
+                        .get(selectedProfile);
 
-        if (prof == null ||
-                prof.lastVersionId == null ||
-                "Unknown".equals(prof.lastVersionId)) {
+        if (prof == null
+                || prof.lastVersionId == null
+                || "Unknown".equals(prof.lastVersionId)) {
 
             Toast.makeText(
                     this,
@@ -230,37 +273,48 @@ public class LauncherActivity extends BaseActivity {
             return false;
         }
 
-        if(mAccountSpinner.getSelectedAccount() == null) {
+        if (mAccountSpinner.getSelectedAccount() == null) {
             Toast.makeText(
                     this,
                     R.string.no_saved_accounts,
                     Toast.LENGTH_LONG
             ).show();
 
-            ExtraCore.setValue(ExtraConstants.SELECT_AUTH_METHOD, true);
+            ExtraCore.setValue(
+                    ExtraConstants.SELECT_AUTH_METHOD,
+                    true
+            );
+
             return false;
         }
 
         String normalizedVersionId =
-                AsyncMinecraftDownloader.normalizeVersionId(prof.lastVersionId);
+                AsyncMinecraftDownloader.normalizeVersionId(
+                        prof.lastVersionId
+                );
 
         JMinecraftVersionList.Version mcVersion =
-                AsyncMinecraftDownloader.getListedVersion(normalizedVersionId);
+                AsyncMinecraftDownloader.getListedVersion(
+                        normalizedVersionId
+                );
 
-        // Do not load when using a modded version or an older version
-        // than Minecraft 1.3 on a demo account.
+        // Do not load unsupported versions for demo accounts.
         if (mAccountSpinner.getSelectedAccount().isDemo()) {
+
             boolean isOlderThan13 = true;
 
             if (mcVersion != null) {
                 try {
                     isOlderThan13 = DateUtils.dateBefore(
-                            DateUtils.parseReleaseDate(mcVersion.releaseTime),
+                            DateUtils.parseReleaseDate(
+                                    mcVersion.releaseTime
+                            ),
                             2012,
                             6,
                             22
                     );
-                } catch (ParseException ignored) {}
+                } catch (ParseException ignored) {
+                }
             }
 
             if (isOlderThan13) {
@@ -278,15 +332,20 @@ public class LauncherActivity extends BaseActivity {
                 this,
                 mcVersion,
                 normalizedVersionId,
-                new ContextAwareDoneListener(this, normalizedVersionId)
+                new ContextAwareDoneListener(
+                        this,
+                        normalizedVersionId
+                )
         );
 
         return false;
     };
 
-    private final TaskCountListener mDoubleLaunchPreventionListener = taskCount -> {
-        // Hide the notification that starts the game if there are tasks executing.
-        if(taskCount > 0) {
+    private final TaskCountListener
+            mDoubleLaunchPreventionListener = taskCount -> {
+
+        // Hide the game-start notification while tasks are executing.
+        if (taskCount > 0) {
             Tools.runOnUiThread(() ->
                     mNotificationManager.cancel(
                             NotificationUtils.NOTIFICATION_ID_GAME_START
@@ -295,12 +354,17 @@ public class LauncherActivity extends BaseActivity {
         }
     };
 
-    private ActivityResultLauncher<String> mRequestNotificationPermissionLauncher;
-    private WeakReference<Runnable> mRequestNotificationPermissionRunnable;
+    private ActivityResultLauncher<String>
+            mRequestNotificationPermissionLauncher;
+
+    private WeakReference<Runnable>
+            mRequestNotificationPermissionRunnable;
 
     @Override
     protected boolean shouldIgnoreNotch() {
-        return getResources().getConfiguration().orientation == ORIENTATION_PORTRAIT;
+        return getResources()
+                .getConfiguration()
+                .orientation == ORIENTATION_PORTRAIT;
     }
 
     @Override
@@ -311,12 +375,14 @@ public class LauncherActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
         setContentView(R.layout.activity_pojav_launcher);
 
-        FragmentManager fragmentManager = getSupportFragmentManager();
+        FragmentManager fragmentManager =
+                getSupportFragmentManager();
 
-        // If we don't have a back stack root yet...
-        if(fragmentManager.getBackStackEntryCount() < 1) {
+        // Create the root main menu if one does not exist.
+        if (fragmentManager.getBackStackEntryCount() < 1) {
             fragmentManager.beginTransaction()
                     .setReorderingAllowed(true)
                     .addToBackStack("ROOT")
@@ -331,19 +397,24 @@ public class LauncherActivity extends BaseActivity {
 
         IconCacheJanitor.runJanitor();
 
-        mRequestNotificationPermissionLauncher = registerForActivityResult(
-                new ActivityResultContracts.RequestPermission(),
-                isAllowed -> {
-                    if(!isAllowed) {
-                        handleNoNotificationPermission();
-                    } else {
-                        Runnable runnable =
-                                Tools.getWeakReference(mRequestNotificationPermissionRunnable);
+        mRequestNotificationPermissionLauncher =
+                registerForActivityResult(
+                        new ActivityResultContracts.RequestPermission(),
+                        isAllowed -> {
+                            if (!isAllowed) {
+                                handleNoNotificationPermission();
+                            } else {
+                                Runnable runnable =
+                                        Tools.getWeakReference(
+                                                mRequestNotificationPermissionRunnable
+                                        );
 
-                        if(runnable != null) runnable.run();
-                    }
-                }
-        );
+                                if (runnable != null) {
+                                    runnable.run();
+                                }
+                            }
+                        }
+                );
 
         getWindow().setBackgroundDrawable(null);
 
@@ -353,13 +424,18 @@ public class LauncherActivity extends BaseActivity {
         mNotificationManager = (NotificationManager)
                 getSystemService(Context.NOTIFICATION_SERVICE);
 
-        ProgressKeeper.addTaskCountListener(mDoubleLaunchPreventionListener);
-
         ProgressKeeper.addTaskCountListener(
-                (mProgressServiceKeeper = new ProgressServiceKeeper(this))
+                mDoubleLaunchPreventionListener
         );
 
-        mSettingsButton.setOnClickListener(mSettingButtonListener);
+        ProgressKeeper.addTaskCountListener(
+                (mProgressServiceKeeper =
+                        new ProgressServiceKeeper(this))
+        );
+
+        mSettingsButton.setOnClickListener(
+                mSettingButtonListener
+        );
 
         ProgressKeeper.addTaskCountListener(mProgressLayout);
 
@@ -392,18 +468,34 @@ public class LauncherActivity extends BaseActivity {
                 false
         );
 
-        mInstallTracker = new ModloaderInstallTracker(this);
+        mInstallTracker =
+                new ModloaderInstallTracker(this);
 
-        mProgressLayout.observe(ProgressLayout.DOWNLOAD_MINECRAFT);
-        mProgressLayout.observe(ProgressLayout.UNPACK_RUNTIME);
-        mProgressLayout.observe(ProgressLayout.INSTALL_MODPACK);
-        mProgressLayout.observe(ProgressLayout.AUTHENTICATE_MICROSOFT);
-        mProgressLayout.observe(ProgressLayout.DOWNLOAD_VERSION_LIST);
+        mProgressLayout.observe(
+                ProgressLayout.DOWNLOAD_MINECRAFT
+        );
+
+        mProgressLayout.observe(
+                ProgressLayout.UNPACK_RUNTIME
+        );
+
+        mProgressLayout.observe(
+                ProgressLayout.INSTALL_MODPACK
+        );
+
+        mProgressLayout.observe(
+                ProgressLayout.AUTHENTICATE_MICROSOFT
+        );
+
+        mProgressLayout.observe(
+                ProgressLayout.DOWNLOAD_VERSION_LIST
+        );
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+
         ContextExecutor.setActivity(this);
         mInstallTracker.attach();
     }
@@ -411,6 +503,7 @@ public class LauncherActivity extends BaseActivity {
     @Override
     protected void onPause() {
         super.onPause();
+
         ContextExecutor.clearActivity();
         mInstallTracker.detach();
     }
@@ -419,10 +512,11 @@ public class LauncherActivity extends BaseActivity {
     protected void onStart() {
         super.onStart();
 
-        getSupportFragmentManager().registerFragmentLifecycleCallbacks(
-                mFragmentCallbackListener,
-                true
-        );
+        getSupportFragmentManager()
+                .registerFragmentLifecycleCallbacks(
+                        mFragmentCallbackListener,
+                        true
+                );
     }
 
     @Override
@@ -431,8 +525,13 @@ public class LauncherActivity extends BaseActivity {
 
         mProgressLayout.cleanUpObservers();
 
-        ProgressKeeper.removeTaskCountListener(mProgressLayout);
-        ProgressKeeper.removeTaskCountListener(mProgressServiceKeeper);
+        ProgressKeeper.removeTaskCountListener(
+                mProgressLayout
+        );
+
+        ProgressKeeper.removeTaskCountListener(
+                mProgressServiceKeeper
+        );
 
         ExtraCore.removeExtraListenerFromValue(
                 ExtraConstants.BACK_PREFERENCE,
@@ -454,28 +553,30 @@ public class LauncherActivity extends BaseActivity {
                 mLaunchGameListener
         );
 
-        getSupportFragmentManager().unregisterFragmentLifecycleCallbacks(
-                mFragmentCallbackListener
-        );
+        getSupportFragmentManager()
+                .unregisterFragmentLifecycleCallbacks(
+                        mFragmentCallbackListener
+                );
     }
 
-    /** Custom implementation to feel more natural when a backstack isn't present */
+    /** Custom implementation to feel more natural when a backstack isn't present. */
     @Override
     public void onBackPressed() {
+
         MicrosoftLoginFragment fragment =
                 (MicrosoftLoginFragment) getVisibleFragment(
                         MicrosoftLoginFragment.TAG
                 );
 
-        if(fragment != null) {
-            if(fragment.canGoBack()) {
+        if (fragment != null) {
+            if (fragment.canGoBack()) {
                 fragment.goBack();
                 return;
             }
         }
 
-        // Check if we are at the root then.
-        if(getVisibleFragment("ROOT") != null) {
+        // Check if we are at the root.
+        if (getVisibleFragment("ROOT") != null) {
             finish();
         }
 
@@ -489,9 +590,11 @@ public class LauncherActivity extends BaseActivity {
 
     @SuppressWarnings("SameParameterValue")
     private Fragment getVisibleFragment(String tag) {
-        Fragment fragment = getSupportFragmentManager().findFragmentByTag(tag);
 
-        if(fragment != null && fragment.isVisible()) {
+        Fragment fragment =
+                getSupportFragmentManager().findFragmentByTag(tag);
+
+        if (fragment != null && fragment.isVisible()) {
             return fragment;
         }
 
@@ -500,9 +603,11 @@ public class LauncherActivity extends BaseActivity {
 
     @SuppressWarnings("unused")
     private Fragment getVisibleFragment(int id) {
-        Fragment fragment = getSupportFragmentManager().findFragmentById(id);
 
-        if(fragment != null && fragment.isVisible()) {
+        Fragment fragment =
+                getSupportFragmentManager().findFragmentById(id);
+
+        if (fragment != null && fragment.isVisible()) {
             return fragment;
         }
 
@@ -510,12 +615,13 @@ public class LauncherActivity extends BaseActivity {
     }
 
     private void checkNotificationPermission() {
-        if(LauncherPreferences.PREF_SKIP_NOTIFICATION_PERMISSION_CHECK ||
-                checkForNotificationPermission()) {
+
+        if (LauncherPreferences.PREF_SKIP_NOTIFICATION_PERMISSION_CHECK
+                || checkForNotificationPermission()) {
             return;
         }
 
-        if(ActivityCompat.shouldShowRequestPermissionRationale(
+        if (ActivityCompat.shouldShowRequestPermissionRationale(
                 this,
                 Manifest.permission.POST_NOTIFICATIONS
         )) {
@@ -527,22 +633,31 @@ public class LauncherActivity extends BaseActivity {
     }
 
     private void showNotificationPermissionReasoning() {
+
         new AlertDialog.Builder(this)
-                .setTitle(R.string.notification_permission_dialog_title)
-                .setMessage(R.string.notification_permission_dialog_text)
+                .setTitle(
+                        R.string.notification_permission_dialog_title
+                )
+                .setMessage(
+                        R.string.notification_permission_dialog_text
+                )
                 .setPositiveButton(
                         android.R.string.ok,
-                        (d, w) -> askForNotificationPermission(null)
+                        (d, w) ->
+                                askForNotificationPermission(null)
                 )
                 .setNegativeButton(
                         android.R.string.cancel,
-                        (d, w) -> handleNoNotificationPermission()
+                        (d, w) ->
+                                handleNoNotificationPermission()
                 )
                 .show();
     }
 
     private void handleNoNotificationPermission() {
-        LauncherPreferences.PREF_SKIP_NOTIFICATION_PERMISSION_CHECK = true;
+
+        LauncherPreferences.PREF_SKIP_NOTIFICATION_PERMISSION_CHECK =
+                true;
 
         LauncherPreferences.DEFAULT_PREF.edit()
                 .putBoolean(
@@ -559,17 +674,23 @@ public class LauncherActivity extends BaseActivity {
     }
 
     public boolean checkForNotificationPermission() {
-        return Build.VERSION.SDK_INT < 33 ||
-                ContextCompat.checkSelfPermission(
+
+        return Build.VERSION.SDK_INT < 33
+                || ContextCompat.checkSelfPermission(
                         this,
                         Manifest.permission.POST_NOTIFICATIONS
                 ) != PackageManager.PERMISSION_DENIED;
     }
 
-    public void askForNotificationPermission(Runnable onSuccessRunnable) {
-        if(Build.VERSION.SDK_INT < 33) return;
+    public void askForNotificationPermission(
+            Runnable onSuccessRunnable
+    ) {
 
-        if(onSuccessRunnable != null) {
+        if (Build.VERSION.SDK_INT < 33) {
+            return;
+        }
+
+        if (onSuccessRunnable != null) {
             mRequestNotificationPermissionRunnable =
                     new WeakReference<>(onSuccessRunnable);
         }
@@ -579,11 +700,19 @@ public class LauncherActivity extends BaseActivity {
         );
     }
 
-    /** Stuff all the view boilerplate here */
+    /** Stuff all the view boilerplate here. */
     private void bindViews() {
-        mFragmentView = findViewById(R.id.container_fragment);
-        mSettingsButton = findViewById(R.id.setting_button);
-        mAccountSpinner = findViewById(R.id.account_spinner);
-        mProgressLayout = findViewById(R.id.progress_layout);
+
+        mFragmentView =
+                findViewById(R.id.container_fragment);
+
+        mSettingsButton =
+                findViewById(R.id.setting_button);
+
+        mAccountSpinner =
+                findViewById(R.id.account_spinner);
+
+        mProgressLayout =
+                findViewById(R.id.progress_layout);
     }
 }
