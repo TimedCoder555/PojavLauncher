@@ -3,6 +3,7 @@ package net.kdt.pojavlaunch;
 import static android.content.res.Configuration.ORIENTATION_PORTRAIT;
 
 import android.Manifest;
+import android.content.Intent;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.pm.PackageManager;
