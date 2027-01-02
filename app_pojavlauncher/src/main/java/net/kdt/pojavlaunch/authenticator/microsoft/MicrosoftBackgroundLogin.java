@@ -133,7 +133,137 @@ public class MicrosoftBackgroundLogin {
             @Nullable final ProgressListener progressListener,
             @Nullable final DoneListener doneListener,
             @Nullable final ErrorListener errorListener
+    )
+
+    // =========================================================
+    // BEDROCK ACCOUNT -> JAVA EDITION LOGIN
+    // =========================================================
+
+    public void performBedrockJavaLogin(
+            @NonNull final BedrockAccount bedrockAccount,
+            @Nullable final ProgressListener progressListener,
+            @Nullable final DoneListener doneListener,
+            @Nullable final ErrorListener errorListener
     ) {
+
+        sExecutorService.execute(() -> {
+
+            try {
+
+                if (!bedrockAccount.hasValidXboxIdentity()) {
+                    throw new IOException(
+                            "Saved Microsoft/Xbox account is incomplete."
+                    );
+                }
+
+                notifyProgress(progressListener, 1);
+
+                // Refresh Microsoft credentials.
+                String microsoftAccessToken =
+                        acquireAccessToken(
+                                true,
+                                bedrockAccount.msaRefreshToken
+                        );
+
+                notifyProgress(progressListener, 2);
+
+                // Obtain a fresh Xbox Live token.
+                String xboxLiveToken =
+                        acquireXBLToken(microsoftAccessToken);
+
+                notifyProgress(progressListener, 3);
+
+                // Request Java Edition XSTS, not Bedrock XSTS.
+                String[] javaXsts =
+                        acquireXsts(xboxLiveToken);
+
+                notifyProgress(progressListener, 4);
+
+                // Exchange Java XSTS for Minecraft Services token.
+                String minecraftToken =
+                        acquireMinecraftToken(
+                                javaXsts[0],
+                                javaXsts[1]
+                        );
+
+                // Check entitlement endpoint and Java profile.
+                fetchOwnedItems(minecraftToken);
+                checkMcProfile(minecraftToken);
+
+                if (!doesOwnGame
+                        || isEmpty(mcName)
+                        || isEmpty(mcUuid)
+                        || mcUuid.length() != 36) {
+
+                    throw new IOException(
+                            "No valid Minecraft Java Edition "
+                                    + "profile was found for this account."
+                    );
+                }
+
+                // Create a normal Pojav Java account.
+                MinecraftAccount javaAccount =
+                        MinecraftAccount.load(mcName);
+
+                if (javaAccount == null) {
+                    javaAccount = new MinecraftAccount();
+                }
+
+                javaAccount.xuid =
+                        javaXsts[2] == null ? "" : javaXsts[2];
+
+                javaAccount.clientToken = "0";
+                javaAccount.accessToken = minecraftToken;
+                javaAccount.username = mcName;
+                javaAccount.profileId = mcUuid;
+                javaAccount.isMicrosoft = true;
+                javaAccount.msaRefreshToken = msRefreshToken;
+                javaAccount.expiresAt = expiresAt;
+
+                javaAccount.updateSkinFace();
+                javaAccount.save();
+
+                // Update the saved Bedrock account's refresh token.
+                bedrockAccount.msaRefreshToken = msRefreshToken;
+                bedrockAccount.expiresAt = expiresAt;
+
+                BedrockAccountStore.save(bedrockAccount);
+
+                notifyProgress(progressListener, 5);
+
+                if (doneListener != null) {
+
+                    MinecraftAccount finalAccount = javaAccount;
+
+                    Tools.runOnUiThread(
+                            () -> doneListener.onLoginDone(finalAccount)
+                    );
+                }
+
+            } catch (Exception exception) {
+
+                Log.e(
+                        TAG,
+                        "Bedrock account Java login failed",
+                        exception
+                );
+
+                if (errorListener != null) {
+                    Tools.runOnUiThread(
+                            () -> errorListener.onLoginError(exception)
+                    );
+                }
+
+            } finally {
+
+                ProgressLayout.clearProgress(
+                        ProgressLayout.AUTHENTICATE_MICROSOFT
+                );
+            }
+        });
+    }
+
+ {
 
         sExecutorService.execute(() -> {
 
