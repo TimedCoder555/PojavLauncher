@@ -272,20 +272,34 @@ public class LauncherActivity extends BaseActivity {
             return false;
         }
 
-        if (mAccountSpinner.getSelectedAccount() == null) {
-            Toast.makeText(
-                    this,
-                    R.string.no_saved_accounts,
-                    Toast.LENGTH_LONG
-            ).show();
+        
+// Handle Bedrock selection separately from Java Edition.
+if (mAccountSpinner.isBedrockAccountSelected()) {
+    Toast.makeText(
+            this,
+            "Bedrock account selected. Bedrock game launching "
+                    + "is not implemented yet.",
+            Toast.LENGTH_LONG
+    ).show();
 
-            ExtraCore.setValue(
-                    ExtraConstants.SELECT_AUTH_METHOD,
-                    true
-            );
+    return false;
+}
 
-            return false;
-        }
+// Existing Java Edition account validation.
+if (mAccountSpinner.getSelectedAccount() == null) {
+    Toast.makeText(
+            this,
+            R.string.no_saved_accounts,
+            Toast.LENGTH_LONG
+    ).show();
+
+    ExtraCore.setValue(
+            ExtraConstants.SELECT_AUTH_METHOD,
+            true
+    );
+
+    return false;
+}
 
         String normalizedVersionId =
                 AsyncMinecraftDownloader.normalizeVersionId(
