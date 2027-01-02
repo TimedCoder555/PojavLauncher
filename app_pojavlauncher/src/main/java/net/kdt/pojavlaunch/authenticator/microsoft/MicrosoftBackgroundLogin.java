@@ -129,11 +129,12 @@ public class MicrosoftBackgroundLogin {
     // JAVA EDITION LOGIN
     // =========================================================
 
-    public void performLogin(
+    public void performLogin(...) {
             @Nullable final ProgressListener progressListener,
             @Nullable final DoneListener doneListener,
             @Nullable final ErrorListener errorListener
     )
+}
 
     // =========================================================
     // BEDROCK ACCOUNT -> JAVA EDITION LOGIN
